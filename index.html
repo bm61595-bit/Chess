@@ -1,0 +1,2153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ChessArena — 20-Mode Chess.com Replica & Cross-Device Multiplayer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-main: #302e2b;
+      --bg-panel: #262522;
+      --bg-deep: #21201d;
+      --accent: #81b64c;
+      --accent-hover: #95cc5e;
+      --accent-border: #45753c;
+      --sq-light: #eeeed2;
+      --sq-dark: #769656;
+      --sq-last-l: #f5f682;
+      --sq-last-d: #b9ca43;
+    }
+    body.theme-blue { --sq-light: #dee3e6; --sq-dark: #8ca2ad; --sq-last-l: #f7f783; --sq-last-d: #b8c65c; }
+    body.theme-wood { --sq-light: #f0d9b5; --sq-dark: #b58863; --sq-last-l: #cdd26a; --sq-last-d: #aaa23a; }
+    body.theme-newspaper { --sq-light: #f3f3f3; --sq-dark: #949494; --sq-last-l: #d6d6d6; --sq-last-d: #7a7a7a; }
+    body.theme-purple { --sq-light: #e8dff5; --sq-dark: #7c5295; --sq-last-l: #d8b4fe; --sq-last-d: #9333ea; }
+    body.theme-neon { --sq-light: #241b35; --sq-dark: #5b21b6; --sq-last-l: #a855f7; --sq-last-d: #7e22ce; }
+
+    @keyframes discoHue { 0% { filter: hue-rotate(0deg); } 100% { filter: hue-rotate(360deg); } }
+    body.disco-mode #board { animation: discoHue 3.5s linear infinite; }
+    body.giant-pieces .piece-el { transform: scale(1.18); }
+
+    @keyframes shakeAnim {
+      0%,100% { transform: translate(0,0); }
+      20% { transform: translate(-8px, 4px); }
+      40% { transform: translate(8px, -4px); }
+      60% { transform: translate(-5px, -3px); }
+      80% { transform: translate(5px, 3px); }
+    }
+    .shake-now { animation: shakeAnim 0.42s ease-in-out; }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; font-family: 'Inter', sans-serif; background: var(--bg-main); color: #e5e5e5; overflow-x: hidden; }
+
+    .btn-green {
+      background: var(--accent); color: #fff; font-weight: 800;
+      box-shadow: 0 4px 0 var(--accent-border); transition: all 0.1s;
+    }
+    .btn-green:hover { background: var(--accent-hover); }
+    .btn-green:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--accent-border); }
+
+    .btn-dark {
+      background: #3c3a37; color: #e5e5e5; font-weight: 700;
+      box-shadow: 0 3px 0 #1c1b18; transition: all 0.1s;
+    }
+    .btn-dark:hover { background: #4a4844; }
+    .btn-dark:active { transform: translateY(2px); box-shadow: 0 1px 0 #1c1b18; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg-deep); }
+    ::-webkit-scrollbar-thumb { background: #4b4945; border-radius: 3px; }
+
+    /* GUARANTEED NON-COLLAPSING 8x8 CHESSBOARD */
+    #board-frame {
+      position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    body.coords-outside #board-frame {
+      padding: 18px 18px 22px 22px; background: #21201d; border-radius: 8px;
+    }
+    #board-wrap {
+      position: relative;
+      width: min(560px, 92vw, 70vh);
+      height: min(560px, 92vw, 70vh);
+      min-width: 280px; min-height: 280px;
+      flex-shrink: 0; user-select: none; touch-action: none;
+    }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      width: min(560px, 92vw, 70vh);
+      height: min(560px, 92vw, 70vh);
+      min-width: 280px; min-height: 280px;
+      flex-shrink: 0;
+      border-radius: 4px; overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+    }
+
+    .sq {
+      width: 100%; height: 100%; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; user-select: none;
+    }
+    .sq.light { background: var(--sq-light); color: var(--sq-dark); }
+    .sq.dark { background: var(--sq-dark); color: var(--sq-light); }
+    .sq.last.light { background: var(--sq-last-l); }
+    .sq.last.dark { background: var(--sq-last-d); }
+    .sq.selected { background: #f6f669 !important; }
+    .sq.in-check { background: radial-gradient(circle, rgba(255,35,35,0.95) 0%, rgba(220,38,38,0.65) 55%, transparent 82%) !important; }
+
+    /* Premove Crimson Highlights */
+    .pm-ov { position: absolute; inset: 0; background: rgba(224, 68, 68, 0.55); box-shadow: inset 0 0 0 2px rgba(239,68,68,0.95); pointer-events: none; z-index: 2; }
+    .pm-badge { position: absolute; top: 2px; left: 3px; background: #dc2626; color: #fff; font-size: 9px; font-weight: 800; padding: 0 4px; border-radius: 4px; z-index: 6; pointer-events: none; line-height: 14px; }
+
+    /* Variant Tiles */
+    .sq.koth-hill { box-shadow: inset 0 0 0 2px rgba(234,179,8,0.95); }
+    .sq.koth-hill::after { content: '👑'; position: absolute; top: 1px; right: 2px; font-size: 11px; opacity: 0.85; pointer-events: none; }
+    .sq.finish-line { background-image: repeating-conic-gradient(rgba(255,255,255,0.28) 0% 25%, rgba(0,0,0,0.22) 0% 50%); background-size: 16px 16px; box-shadow: inset 0 0 0 2px rgba(250,204,21,0.9); }
+    .sq.portal-purple { box-shadow: inset 0 0 16px 4px rgba(168,85,247,0.9); background-image: radial-gradient(circle, rgba(192,132,252,0.75) 0%, rgba(126,34,206,0.45) 55%, transparent 80%); }
+    .sq.portal-cyan { box-shadow: inset 0 0 16px 4px rgba(6,182,212,0.9); background-image: radial-gradient(circle, rgba(103,232,249,0.75) 0%, rgba(8,145,178,0.45) 55%, transparent 80%); }
+    .sq.lava-tile { background: radial-gradient(circle at 30% 30%, #facc15 0%, #f97316 35%, #dc2626 70%, #7f1d1d 100%) !important; cursor: not-allowed; }
+    .sq.fogged { background: #1a1917 !important; box-shadow: inset 0 0 12px #000; cursor: default; }
+
+    /* Coordinates */
+    .coord-r { position: absolute; top: 2px; left: 3px; font-size: 10px; font-weight: 700; pointer-events: none; line-height: 1; z-index: 4; }
+    .coord-f { position: absolute; bottom: 2px; right: 3px; font-size: 10px; font-weight: 700; pointer-events: none; line-height: 1; z-index: 4; }
+    body.coords-off .coord-r, body.coords-off .coord-f, body.coords-outside .coord-r, body.coords-outside .coord-f { display: none; }
+    .out-ranks { display: none; position: absolute; left: 4px; top: 18px; bottom: 22px; flex-direction: column; justify-content: space-around; font-size: 11px; font-weight: 700; color: #989795; }
+    .out-files { display: none; position: absolute; bottom: 3px; left: 22px; right: 18px; justify-content: space-around; font-size: 11px; font-weight: 700; color: #989795; }
+    body.coords-outside .out-ranks, body.coords-outside .out-files { display: flex; }
+
+    /* Legal Move Indicators */
+    .legal-dot { width: 30%; height: 30%; border-radius: 50%; background: rgba(0,0,0,0.24); pointer-events: none; z-index: 4; }
+    .legal-ring { position: absolute; inset: 6%; border-radius: 50%; border: 5px solid rgba(0,0,0,0.24); pointer-events: none; z-index: 4; }
+    body.hide-legal .legal-dot, body.hide-legal .legal-ring { display: none; }
+
+    .piece-el { width: 86%; height: 86%; pointer-events: none; display: flex; align-items: center; justify-content: center; z-index: 3; transition: transform 0.12s ease; }
+    .piece-svg { width: 100%; height: 100%; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.35)); }
+
+    /* Annotation Badges */
+    .move-badge {
+      position: absolute; top: -3px; right: -3px; z-index: 12;
+      width: 22px; height: 22px; border-radius: 50%;
+      font-size: 11px; font-weight: 900; color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.65); pointer-events: none; border: 2px solid #fff;
+    }
+    .b-brilliant { background: #1baca6; }
+    .b-blunder { background: #ca3431; }
+    .b-alien { background: #65a30d; }
+
+    #arrow-svg, #fx-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #arrow-svg { z-index: 15; }
+    #fx-svg { z-index: 20; }
+    #drag-ghost { position: fixed; pointer-events: none; z-index: 9999; width: 64px; height: 64px; transform: translate(-50%,-50%) scale(1.15); display: none; }
+
+    .fx-flash { position: absolute; inset: 0; z-index: 22; pointer-events: none; animation: fxFade 0.6s ease-out forwards; }
+    .fx-explosion { inset: -100%; border-radius: 50%; background: radial-gradient(circle, #fff7ed 0%, #fb923c 35%, #ef4444 65%, transparent 80%); }
+    .fx-alien { inset: -30%; border-radius: 50%; background: radial-gradient(circle, rgba(163,230,53,0.95), rgba(34,197,94,0.6), transparent 78%); }
+    .fx-warp { background: radial-gradient(circle, rgba(255,255,255,0.95), rgba(168,85,247,0.7), transparent 75%); }
+    .fx-vampire { background: radial-gradient(circle, rgba(220,38,38,0.92), rgba(153,27,27,0.5), transparent 75%); }
+    .fx-chaos { background: radial-gradient(circle, rgba(192,38,211,0.95), rgba(168,85,247,0.6), transparent 75%); }
+    .fx-zombie { background: radial-gradient(circle, rgba(74,222,128,0.95), rgba(22,163,74,0.6), transparent 75%); }
+    .fx-fire { background: radial-gradient(circle, rgba(254,240,138,0.95), rgba(249,115,22,0.7), transparent 75%); }
+    @keyframes fxFade { 0% { opacity: 1; transform: scale(0.45); } 100% { opacity: 0; transform: scale(1.45); } }
+
+    .laser-line { stroke: #ef4444; stroke-width: 8; stroke-linecap: round; filter: drop-shadow(0 0 8px #f87171); animation: fadeLaser 0.45s ease-out forwards; }
+    @keyframes fadeLaser { 0% { opacity: 1; stroke-width: 10; } 100% { opacity: 0; stroke-width: 1; } }
+
+    /* Eval Bar */
+    #eval-bar-wrap {
+      width: 22px; height: min(560px, 92vw, 70vh); min-height: 280px;
+      background: #1c1b18; border-radius: 4px; overflow: hidden;
+      position: relative; display: flex; flex-direction: column;
+      border: 1px solid #3c3a37; flex-shrink: 0;
+    }
+    #eval-black { background: #262522; width: 100%; height: 50%; transition: height 0.35s ease; }
+    #eval-white { background: #f3f4f6; width: 100%; flex: 1; }
+    #eval-text { position: absolute; left: 50%; transform: translateX(-50%); font-size: 9px; font-weight: 800; pointer-events: none; z-index: 4; }
+
+    /* Clocks */
+    .clock-box {
+      font-family: 'JetBrains Mono', monospace; min-width: 84px; text-align: center;
+      border-radius: 6px; padding: 5px 10px; font-size: 1.05rem; font-weight: 700;
+      background: #21201d; color: #989795;
+    }
+    .clock-box.active-w { background: #ffffff; color: #1f1e1c; box-shadow: 0 0 0 2px #81b64c; }
+    .clock-box.active-b { background: #141312; color: #ffffff; box-shadow: 0 0 0 2px #81b64c; }
+    .clock-box.low { background: #b91c1c !important; color: #ffffff !important; }
+
+    .pocket-btn {
+      width: 30px; height: 30px; border-radius: 6px; background: #302e2b; border: 2px solid transparent;
+      display: inline-flex; align-items: center; justify-content: center; position: relative; cursor: pointer;
+    }
+    .pocket-btn.selected { border-color: #81b64c; background: #3e4d30; }
+    .pocket-cnt {
+      position: absolute; bottom: -4px; right: -4px; background: #81b64c; color: #fff;
+      font-size: 9px; font-weight: 800; width: 14px; height: 14px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row">
+
+  <div id="drag-ghost"></div>
+  <div id="toast-box" class="fixed top-4 right-4 z-[120] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- 1. LEFT SLIM CHESS.COM NAV BAR -->
+  <aside class="w-full lg:w-52 bg-[#262522] border-b lg:border-b-0 lg:border-r border-[#3a3834] flex lg:flex-col justify-between shrink-0 z-30">
+    <div>
+      <div class="px-3.5 py-3 flex items-center justify-between lg:justify-start gap-2.5 border-b border-[#34322e]">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-[#81b64c] flex items-center justify-center shadow-inner text-lg">♟️</div>
+          <div>
+            <div class="font-black text-white tracking-tight text-base leading-none">Chess<span class="text-[#81b64c]">Arena</span></div>
+            <div class="text-[10px] text-[#989795] font-semibold">20 Modes • P2P</div>
+          </div>
+        </div>
+        <button onclick="openAuthModal()" class="lg:hidden flex items-center gap-1.5 bg-[#302e2b] px-2 py-1 rounded-lg border border-[#44423e]">
+          <span id="mob-av" class="text-sm">♟️</span>
+          <span id="mob-un" class="text-xs font-bold text-white truncate max-w-[80px]">Guest</span>
+        </button>
+      </div>
+
+      <nav class="flex lg:flex-col p-1.5 lg:p-2 gap-1 overflow-x-auto">
+        <button onclick="switchRightTab('play')" id="nav-play" class="nav-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#383632] text-white whitespace-nowrap"><span>♟️</span>Play & Time</button>
+        <button onclick="switchRightTab('modes')" id="nav-modes" class="nav-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#b8b7b4] hover:bg-[#302e2b] hover:text-white whitespace-nowrap"><span>🧩</span>20 Modes</button>
+        <button onclick="switchRightTab('online')" id="nav-online" class="nav-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#b8b7b4] hover:bg-[#302e2b] hover:text-white whitespace-nowrap"><span>🌐</span>Online + Cam</button>
+        <button onclick="switchRightTab('friends')" id="nav-friends" class="nav-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#b8b7b4] hover:bg-[#302e2b] hover:text-white whitespace-nowrap"><span>👥</span>Friends</button>
+        <button onclick="openSettings('board')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#b8b7b4] hover:bg-[#302e2b] hover:text-white whitespace-nowrap"><span>⚙️</span>Settings</button>
+        <button onclick="openSettings('alien')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold text-lime-400 hover:bg-[#302e2b] whitespace-nowrap"><span>👽</span>Alien & Memes</button>
+        <button onclick="openSecretLabDirect()" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold text-amber-400 hover:bg-[#302e2b] whitespace-nowrap"><span>🔒</span>Secret Lab</button>
+      </nav>
+    </div>
+
+    <div class="hidden lg:block p-2.5 border-t border-[#34322e] bg-[#21201d] space-y-2">
+      <div onclick="openAuthModal()" class="cursor-pointer flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-[#2d2b28]">
+        <div id="side-av" class="w-9 h-9 rounded-lg bg-[#3c3a37] flex items-center justify-center text-lg">♟️</div>
+        <div class="min-w-0 flex-1">
+          <div id="side-un" class="text-xs font-bold text-white truncate">Guest Player</div>
+          <div id="side-st" class="text-[10px] text-[#81b64c] font-semibold">Claim Unique Name</div>
+        </div>
+      </div>
+      <div class="flex items-center justify-between px-1 text-[10px] text-[#787672]">
+        <button onclick="clickVersionSecret()" class="hover:text-white font-mono">ChessArena v3.0</button>
+        <span id="stat-wl" class="font-bold text-[#989795]">0W / 0L</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 2. CENTER STAGE: EVAL BAR + BOARD + PLAYER BARS + OPENING BANNER -->
+  <main class="flex-1 flex flex-col items-center justify-center p-2 sm:p-3 min-w-0 relative">
+
+    <!-- Top Mode & Live Opening Banner -->
+    <div class="w-full max-w-[590px] flex flex-wrap items-center justify-between gap-1.5 mb-1.5 px-1">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="inline-flex items-center gap-1 bg-[#262522] border border-[#3f3d39] px-2 py-1 rounded text-xs font-bold text-white">
+          <span id="hud-mode-icon">♟️</span><span id="hud-mode-name">Standard Chess</span>
+        </span>
+        <span id="opening-pill" class="inline-flex items-center gap-1 bg-[#21201d] border border-[#383632] px-2 py-1 rounded text-xs font-semibold text-[#d4d3d0]">
+          <span>📖</span><span id="hud-opening">Starting Position</span>
+        </span>
+      </div>
+      <span id="hud-variant-status" class="text-xs font-bold text-[#f5f682]"></span>
+    </div>
+
+    <!-- Opponent Player Bar -->
+    <div class="w-full max-w-[590px] flex items-center justify-between gap-2 mb-1.5 px-1">
+      <div class="flex items-center gap-2 min-w-0">
+        <div id="top-av" class="w-8 h-8 rounded bg-[#262522] border border-[#3e3c38] flex items-center justify-center text-base shrink-0">♚</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span id="top-name" class="font-bold text-xs sm:text-sm text-white truncate">Black</span>
+            <span class="text-[11px] text-[#989795]">(1200)</span>
+          </div>
+          <div id="top-cap" class="flex items-center gap-0.5 h-3.5 text-[11px] text-[#b8b7b4] overflow-hidden"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <div id="top-pocket" class="hidden flex items-center gap-1 bg-[#21201d] p-1 rounded border border-[#383632]"></div>
+        <div id="top-clock" class="clock-box">10:00</div>
+      </div>
+    </div>
+
+    <!-- Eval Bar + 8x8 Board -->
+    <div class="flex items-center justify-center gap-2">
+      <div id="eval-bar-wrap">
+        <div id="eval-black"></div>
+        <div id="eval-white"></div>
+        <div id="eval-text" style="bottom: 4px; color: #1f1e1c;">0.0</div>
+      </div>
+
+      <div id="board-frame">
+        <div id="out-ranks" class="out-ranks"></div>
+        <div id="out-files" class="out-files"></div>
+        <div id="board-wrap">
+          <div id="board"></div>
+          <svg id="arrow-svg" viewBox="0 0 800 800"></svg>
+          <svg id="fx-svg" viewBox="0 0 800 800"></svg>
+
+          <!-- Fog of War Privacy Curtain -->
+          <div id="fog-curtain" class="hidden absolute inset-0 bg-[#1e1d1b]/95 z-30 rounded flex flex-col items-center justify-center p-4 text-center">
+            <div class="text-4xl mb-2">🌫️</div>
+            <h3 id="fog-title" class="text-lg font-extrabold text-white mb-1">White's Turn</h3>
+            <p class="text-xs text-[#b8b7b4] mb-3">Pass device before revealing Fog of War vision.</p>
+            <button onclick="revealFog()" class="btn-green px-5 py-2 rounded-lg text-xs">Reveal Vision</button>
+          </div>
+
+          <!-- Pawn Promotion Picker -->
+          <div id="promo-overlay" class="hidden absolute inset-0 bg-black/70 z-40 rounded flex items-center justify-center">
+            <div class="bg-[#262522] border border-[#45433e] p-3 rounded-xl text-center">
+              <div class="text-xs font-bold text-[#b8b7b4] mb-2 uppercase">Promote To</div>
+              <div id="promo-choices" class="flex gap-2"></div>
+            </div>
+          </div>
+
+          <!-- Game Over Banner -->
+          <div id="go-overlay" class="hidden absolute inset-0 bg-black/75 z-40 rounded flex items-center justify-center p-4">
+            <div class="bg-[#262522] border border-[#4a4843] rounded-2xl p-5 max-w-xs w-full text-center shadow-2xl">
+              <div id="go-icon" class="text-4xl mb-1">🏆</div>
+              <h2 id="go-title" class="text-xl font-black text-white mb-1">White Wins!</h2>
+              <p id="go-reason" class="text-xs text-[#b8b7b4] mb-4">By Checkmate</p>
+              <div class="flex gap-2">
+                <button onclick="startNewGame(true)" class="btn-green flex-1 py-2 rounded-lg text-xs">New Game</button>
+                <button onclick="document.getElementById('go-overlay').classList.add('hidden')" class="btn-dark px-3 py-2 rounded-lg text-xs">View</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Your Player Bar -->
+    <div class="w-full max-w-[590px] flex items-center justify-between gap-2 mt-1.5 px-1">
+      <div class="flex items-center gap-2 min-w-0">
+        <div id="bot-av" class="w-8 h-8 rounded bg-[#262522] border border-[#3e3c38] flex items-center justify-center text-base shrink-0">♔</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span id="bot-name" class="font-bold text-xs sm:text-sm text-white truncate">White</span>
+            <span class="text-[11px] text-[#989795]">(1200)</span>
+          </div>
+          <div id="bot-cap" class="flex items-center gap-0.5 h-3.5 text-[11px] text-[#b8b7b4] overflow-hidden"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <div id="bot-pocket" class="hidden flex items-center gap-1 bg-[#21201d] p-1 rounded border border-[#383632]"></div>
+        <div id="bot-clock" class="clock-box active-w">10:00</div>
+      </div>
+    </div>
+
+    <!-- Quick Controls Bar -->
+    <div class="w-full max-w-[590px] flex flex-wrap items-center justify-center gap-1.5 mt-2 px-1">
+      <button onclick="flipBoard()" class="btn-dark px-2.5 py-1.5 rounded text-xs">⇅ Flip</button>
+      <button onclick="undoMove()" class="btn-dark px-2.5 py-1.5 rounded text-xs">↩ Undo</button>
+      <button onclick="showAiHint()" class="btn-dark px-2.5 py-1.5 rounded text-xs text-sky-300">💡 Hint</button>
+      <button id="btn-clear-pm" onclick="clearPremoves(true)" class="hidden bg-red-600 hover:bg-red-500 text-white font-bold px-2.5 py-1.5 rounded text-xs">✕ Clear Premoves</button>
+      <button onclick="openSettings('secret')" class="btn-dark px-2.5 py-1.5 rounded text-xs text-lime-400">🔊 Soundboard</button>
+      <button onclick="resignGame()" class="btn-dark px-2.5 py-1.5 rounded text-xs text-red-400">🏳️ Resign</button>
+    </div>
+  </main>
+
+  <!-- 3. RIGHT PANEL WITH TABS -->
+  <aside class="w-full lg:w-[370px] bg-[#21201d] border-t lg:border-t-0 lg:border-l border-[#34322e] flex flex-col shrink-0 lg:h-screen lg:overflow-hidden">
+    <!-- Right Panel Tab Strip -->
+    <div class="grid grid-cols-5 bg-[#181715] border-b border-[#34322e] text-[11px] font-bold">
+      <button onclick="switchRightTab('play')" id="rtab-play" class="rtab py-2.5 bg-[#262522] text-white border-b-2 border-[#81b64c]">Play</button>
+      <button onclick="switchRightTab('modes')" id="rtab-modes" class="rtab py-2.5 text-[#989795] hover:text-white">Modes</button>
+      <button onclick="switchRightTab('online')" id="rtab-online" class="rtab py-2.5 text-[#989795] hover:text-white">Online</button>
+      <button onclick="switchRightTab('moves')" id="rtab-moves" class="rtab py-2.5 text-[#989795] hover:text-white">Moves</button>
+      <button onclick="switchRightTab('friends')" id="rtab-friends" class="rtab py-2.5 text-[#989795] hover:text-white">Friends</button>
+    </div>
+
+    <!-- TAB 1: PLAY & TIME -->
+    <div id="rpane-play" class="flex-1 overflow-y-auto p-3.5 space-y-3">
+      <div class="grid grid-cols-3 gap-1 bg-[#181715] p-1 rounded-lg">
+        <button onclick="setPlayVs('local')" id="vs-local" class="vs-btn py-1.5 rounded text-xs font-bold bg-[#302e2b] text-white">Pass & Play</button>
+        <button onclick="setPlayVs('bot')" id="vs-bot" class="vs-btn py-1.5 rounded text-xs font-semibold text-[#989795]">Vs Bot AI</button>
+        <button onclick="setPlayVs('online')" id="vs-online" class="vs-btn py-1.5 rounded text-xs font-semibold text-[#989795]">Online P2P</button>
+      </div>
+
+      <div id="bot-bar" class="hidden bg-[#262522] p-2.5 rounded-lg border border-[#383632] flex items-center justify-between">
+        <span class="text-xs font-bold text-[#d4d3d0]">🤖 Bot Level</span>
+        <div class="flex gap-1">
+          <button onclick="setBotLvl(1)" id="bl-1" class="bl-btn px-2.5 py-1 rounded text-xs font-bold bg-[#383632] text-[#a6a5a2]">Easy</button>
+          <button onclick="setBotLvl(2)" id="bl-2" class="bl-btn px-2.5 py-1 rounded text-xs font-bold bg-[#81b64c] text-white">Med</button>
+          <button onclick="setBotLvl(3)" id="bl-3" class="bl-btn px-2.5 py-1 rounded text-xs font-bold bg-[#383632] text-[#a6a5a2]">Hard</button>
+        </div>
+      </div>
+
+      <div class="bg-[#262522] p-3 rounded-xl border border-[#383632] space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-[#b8b7b4] uppercase">Variant (20 Modes)</span>
+          <button onclick="switchRightTab('modes')" class="text-xs font-bold text-[#81b64c] hover:underline">Browse All →</button>
+        </div>
+        <select id="mode-select" onchange="selectMode(this.value)" class="w-full bg-[#181715] border border-[#3f3d39] rounded-lg px-2.5 py-2 text-xs font-bold text-white"></select>
+        <p id="mode-desc" class="text-[11px] text-[#a6a5a2] leading-snug"></p>
+
+        <!-- Time Controls -->
+        <div class="pt-2 border-t border-[#34322e] space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[#b8b7b4] uppercase">Time Control</span>
+            <button onclick="document.getElementById('custom-tc').classList.toggle('hidden')" class="text-[11px] font-bold text-[#81b64c] hover:underline">⏱️ Custom / Odds</button>
+          </div>
+          <div class="grid grid-cols-4 gap-1">
+            <button onclick="setPresetTC(1,0,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">1+0</button>
+            <button onclick="setPresetTC(2,1,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">2+1</button>
+            <button onclick="setPresetTC(3,0,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">3+0</button>
+            <button onclick="setPresetTC(3,2,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">3+2</button>
+            <button onclick="setPresetTC(5,0,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">5+0</button>
+            <button onclick="setPresetTC(10,0,this)" class="tc-btn bg-[#81b64c] py-1.5 rounded text-xs font-bold text-white">10+0</button>
+            <button onclick="setPresetTC(15,10,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">15+10</button>
+            <button onclick="setPresetTC(0,0,this)" class="tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]">∞</button>
+          </div>
+
+          <div id="custom-tc" class="hidden p-2 bg-[#181715] rounded-lg border border-[#383632] space-y-2">
+            <div class="grid grid-cols-4 gap-1 text-xs">
+              <div><label class="text-[9px] text-[#989795] font-bold">W MIN</label><input id="tc-wm" type="number" value="10" min="0" max="180" class="w-full bg-[#262522] border border-[#3f3d39] rounded px-1.5 py-1 text-white font-bold"></div>
+              <div><label class="text-[9px] text-[#989795] font-bold">B MIN</label><input id="tc-bm" type="number" value="10" min="0" max="180" class="w-full bg-[#262522] border border-[#3f3d39] rounded px-1.5 py-1 text-white font-bold"></div>
+              <div><label class="text-[9px] text-[#989795] font-bold">SEC</label><input id="tc-sec" type="number" value="0" min="0" max="59" class="w-full bg-[#262522] border border-[#3f3d39] rounded px-1.5 py-1 text-white font-bold"></div>
+              <div><label class="text-[9px] text-[#989795] font-bold">INC</label><input id="tc-inc" type="number" value="0" min="0" max="60" class="w-full bg-[#262522] border border-[#3f3d39] rounded px-1.5 py-1 text-white font-bold"></div>
+            </div>
+            <button onclick="applyCustomTC()" class="btn-dark w-full py-1.5 rounded text-xs">Apply Custom Time</button>
+          </div>
+        </div>
+
+        <button onclick="startNewGame(true)" class="btn-green w-full py-2.5 rounded-lg text-sm">▶ Start New Game</button>
+      </div>
+
+      <!-- 1-Click Showcase Box -->
+      <div class="bg-[#262522] p-3 rounded-xl border border-lime-500/30 space-y-2">
+        <div class="text-xs font-black text-lime-400">👽 1-CLICK MEME & OPENING SHOWCASE</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button onclick="playAlienGambitLine()" class="btn-green py-1.5 px-2 rounded text-[11px]">👽 Play Alien Gambit</button>
+          <button onclick="triggerMeme('rook')" class="bg-amber-600 hover:bg-amber-500 text-white font-bold py-1.5 px-2 rounded text-[11px]">🏰 THE ROOOOOOOK!!</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: ALL 20 MODES -->
+    <div id="rpane-modes" class="hidden flex-1 overflow-y-auto p-3.5 space-y-2.5">
+      <input id="mode-search" oninput="renderModeCards()" type="text" placeholder="Search 20 modes (Duck, Portal, Lava, Atomic)..." class="w-full bg-[#181715] border border-[#3f3d39] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#81b64c]" />
+      <div class="flex gap-1 overflow-x-auto pb-1">
+        <button onclick="setModeCat('all',this)" class="mcat bg-[#81b64c] text-white px-2.5 py-1 rounded text-xs font-bold">All (20)</button>
+        <button onclick="setModeCat('classic',this)" class="mcat bg-[#262522] text-[#b8b7b4] px-2.5 py-1 rounded text-xs font-bold">Classic</button>
+        <button onclick="setModeCat('crazy',this)" class="mcat bg-[#262522] text-[#b8b7b4] px-2.5 py-1 rounded text-xs font-bold">Crazy</button>
+        <button onclick="setModeCat('tactical',this)" class="mcat bg-[#262522] text-[#b8b7b4] px-2.5 py-1 rounded text-xs font-bold">Tactical</button>
+      </div>
+      <div id="modes-grid" class="space-y-1.5 pb-4"></div>
+    </div>
+
+    <!-- TAB 3: ONLINE MULTIPLAYER + LIVE WEBRTC VIDEO CALL -->
+    <div id="rpane-online" class="hidden flex-1 overflow-y-auto p-3.5 space-y-3">
+      <div class="bg-[#262522] p-3 rounded-xl border border-[#383632] space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-black text-[#81b64c] uppercase">🌐 GitHub Pages P2P Room</span>
+          <span id="p2p-status" class="text-[11px] font-bold text-[#989795]">Offline</span>
+        </div>
+        <button onclick="hostRoom()" class="btn-green w-full py-2 rounded-lg text-xs">Host New Room</button>
+        <div class="flex gap-1.5">
+          <input id="join-code" placeholder="ARENA-XXXX" class="flex-1 bg-[#181715] border border-[#3f3d39] rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold uppercase text-white" />
+          <button onclick="joinRoom()" class="btn-dark px-3.5 py-1.5 rounded-lg text-xs">Join</button>
+        </div>
+
+        <div id="room-info-box" class="hidden bg-[#181715] p-2.5 rounded-lg border border-[#383632] space-y-2">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-[10px] text-[#989795]">ROOM CODE</div>
+              <div id="room-code-txt" class="font-mono text-sm font-black text-[#81b64c]">ARENA-0000</div>
+            </div>
+            <div class="flex gap-1">
+              <button onclick="copyRoomCode()" class="btn-dark px-2 py-1 rounded text-[11px]">Copy Code</button>
+              <button onclick="copyInviteLink()" class="btn-green px-2 py-1 rounded text-[11px]">🔗 Invite Link</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Cross-Device WebRTC Video Call -->
+      <div class="bg-[#262522] p-3 rounded-xl border border-[#383632] space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-white">📹 Live Video Call</span>
+          <div class="flex gap-1">
+            <button onclick="startVideoCall()" id="btn-cam-start" class="btn-green px-2.5 py-1 rounded text-[11px]">Start Cam</button>
+            <button onclick="toggleMuteMic()" id="btn-mic" class="hidden btn-dark px-2 py-1 rounded text-[11px]">🎙️</button>
+            <button onclick="toggleHideCam()" id="btn-cam" class="hidden btn-dark px-2 py-1 rounded text-[11px]">📷</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="relative bg-black rounded-lg overflow-hidden aspect-video border border-[#3f3d39]">
+            <video id="remote-video" autoplay playsinline class="w-full h-full object-cover"></video>
+            <span class="absolute bottom-1 left-1 bg-black/70 text-[10px] px-1.5 py-0.5 rounded font-bold text-white">Opponent</span>
+          </div>
+          <div class="relative bg-black rounded-lg overflow-hidden aspect-video border border-[#81b64c]">
+            <video id="local-video" autoplay muted playsinline class="w-full h-full object-cover"></video>
+            <span class="absolute bottom-1 left-1 bg-black/70 text-[10px] px-1.5 py-0.5 rounded font-bold text-[#81b64c]">You</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: MOVES & LIVE CHAT -->
+    <div id="rpane-moves" class="hidden flex-1 flex flex-col min-h-0 p-3 gap-2.5">
+      <div class="bg-[#262522] rounded-xl border border-[#383632] flex-1 flex flex-col min-h-[180px] overflow-hidden">
+        <div class="px-3 py-1.5 border-b border-[#34322e] text-[11px] font-bold text-[#b8b7b4] uppercase">Move History</div>
+        <div id="move-list" class="flex-1 overflow-y-auto p-2 font-mono text-xs space-y-0.5">
+          <div class="text-center text-[#787672] py-6 font-sans">No moves yet</div>
+        </div>
+      </div>
+      <div class="bg-[#262522] rounded-xl border border-[#383632] h-48 flex flex-col overflow-hidden">
+        <div class="px-3 py-1.5 border-b border-[#34322e] text-[11px] font-bold text-[#b8b7b4] uppercase">Live Chat</div>
+        <div id="chat-box" class="flex-1 overflow-y-auto p-2 space-y-1 text-xs">
+          <div class="text-[#81b64c] font-semibold">Welcome! Try Premoves, 20 Modes, or Alien Gambit!</div>
+        </div>
+        <form onsubmit="sendChat(event)" class="flex border-t border-[#34322e]">
+          <input id="chat-in" type="text" placeholder="Message..." class="flex-1 bg-[#181715] px-2.5 py-1.5 text-xs text-white focus:outline-none" />
+          <button type="submit" class="bg-[#383632] hover:bg-[#4a4844] px-3 text-xs font-bold text-white">Send</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- TAB 5: FRIENDS -->
+    <div id="rpane-friends" class="hidden flex-1 overflow-y-auto p-3.5 space-y-3">
+      <form onsubmit="addFriend(event)" class="flex gap-1.5">
+        <input id="friend-in" placeholder="Username or Friend Code..." class="flex-1 bg-[#181715] border border-[#3f3d39] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+        <button type="submit" class="btn-green px-3 py-1.5 rounded-lg text-xs">+ Add</button>
+      </form>
+      <div id="friends-list" class="space-y-2"></div>
+    </div>
+  </aside>
+
+  <!-- MEME VIDEO POPUP OVERLAY (YOUTUBE + OFFLINE-SAFE ANIMATED CANVAS) -->
+  <div id="meme-modal" class="hidden fixed bottom-4 right-4 z-[115] w-[350px] max-w-[92vw] bg-[#181715] border-2 border-[#81b64c] rounded-2xl shadow-2xl overflow-hidden">
+    <div class="px-3 py-2 bg-[#262522] flex items-center justify-between border-b border-[#383632]">
+      <div class="flex items-center gap-2">
+        <span id="mm-icon" class="text-lg">👽</span>
+        <span id="mm-title" class="text-xs font-black text-lime-400 uppercase">ALIEN GAMBIT!!</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button onclick="togglePopupPlayerMode()" id="mm-switch" class="bg-[#383632] hover:bg-[#4a4844] text-[10px] font-bold px-2 py-0.5 rounded text-white">Switch Player</button>
+        <button onclick="closeMemePopup()" class="text-[#989795] hover:text-white font-bold px-1">✕</button>
+      </div>
+    </div>
+    <div id="mm-yt-wrap" class="hidden aspect-video w-full bg-black">
+      <iframe id="mm-yt" class="w-full h-full" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+    </div>
+    <div id="mm-cv-wrap" class="w-full bg-[#0d1117]">
+      <canvas id="mm-canvas" width="420" height="220" class="w-full block"></canvas>
+    </div>
+    <div id="mm-sub" class="px-3 py-2 text-[11px] font-bold text-[#e5e5e5] bg-[#21201d] text-center">Witty Alien: "Beware the UFO!"</div>
+  </div>
+
+  <!-- CHESS.COM SETTINGS + ALIEN GAMBIT & REFERENCES + SECRET LAB MODAL -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-black/75 z-[100] flex items-center justify-center p-3">
+    <div class="bg-[#262522] border border-[#45433e] rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-[#21201d] border-b border-[#383632] flex items-center justify-between">
+        <span class="font-black text-white text-base">⚙️ Chess.com Settings & Meme Lab</span>
+        <button onclick="closeSettings()" class="text-[#989795] hover:text-white text-lg font-bold">✕</button>
+      </div>
+
+      <div class="flex bg-[#1b1a17] px-3 pt-2 gap-1 border-b border-[#383632] overflow-x-auto text-xs font-bold">
+        <button onclick="switchSetTab('board')" id="stab-board" class="stab px-3 py-2 rounded-t-lg bg-[#262522] text-white whitespace-nowrap">♟️ Board & Play</button>
+        <button onclick="switchSetTab('alien')" id="stab-alien" class="stab px-3 py-2 rounded-t-lg text-lime-400 whitespace-nowrap">👽 Alien Gambit & Memes</button>
+        <button onclick="switchSetTab('secret')" id="stab-secret" class="stab px-3 py-2 rounded-t-lg text-amber-400 whitespace-nowrap">🔒 Secret Lab</button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-4 flex-1 text-xs">
+        <!-- TAB 1: BOARD & PREMOVES -->
+        <div id="spane-board" class="space-y-4">
+          <div>
+            <div class="font-bold text-[#b8b7b4] uppercase mb-1.5">Board Theme</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="setTheme('green')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">🟩 Green</button>
+              <button onclick="setTheme('blue')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">🟦 Blue</button>
+              <button onclick="setTheme('wood')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">🟫 Wood</button>
+              <button onclick="setTheme('newspaper')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">⬜ Newspaper</button>
+              <button onclick="setTheme('purple')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">🟪 Purple</button>
+              <button onclick="setTheme('neon')" class="bg-[#181715] p-2 rounded border border-[#3f3d39] font-bold text-white">🌌 Neon</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block font-bold text-[#b8b7b4] uppercase mb-1">Piece Set</label>
+              <select id="s-pieces" onchange="syncSettings()" class="w-full bg-[#181715] border border-[#3f3d39] rounded p-1.5 text-white font-bold">
+                <option value="svg">Neo SVG</option>
+                <option value="unicode">Classic Unicode</option>
+                <option value="letters">Minimalist Letters</option>
+                <option value="blindfold">Blindfold Mode</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-bold text-[#b8b7b4] uppercase mb-1">Coordinates</label>
+              <select id="s-coords" onchange="syncSettings()" class="w-full bg-[#181715] border border-[#3f3d39] rounded p-1.5 text-white font-bold">
+                <option value="inside">Inside</option>
+                <option value="outside">Outside</option>
+                <option value="off">Hidden</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-bold text-[#b8b7b4] uppercase mb-1">Volume (<span id="s-vol-lbl">80%</span>)</label>
+              <input id="s-vol" type="range" min="0" max="100" value="80" oninput="syncSettings()" class="w-full accent-[#81b64c]">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Enable Premoves</span><input id="s-pm" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Allow Multi-Premoves</span><input id="s-mpm" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Highlight Legal Moves</span><input id="s-legal" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Highlight Last Move</span><input id="s-last" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Show Eval Bar</span><input id="s-eval" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Auto-Queen Promotion</span><input id="s-autoq" type="checkbox" onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Sound FX & Voices</span><input id="s-sound" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">Auto-Flip (Pass & Play)</span><input id="s-autoflip" type="checkbox" onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+          </div>
+        </div>
+
+        <!-- TAB 2: ALIEN GAMBIT VIDEO & FAMOUS REFERENCES -->
+        <div id="spane-alien" class="hidden space-y-3">
+          <div class="bg-[#181715] p-3 rounded-xl border border-lime-500/40 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-black text-lime-400">👽 WITTY ALIEN — ALIEN GAMBIT VIDEO</span>
+              <input id="s-alien-vid" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4">
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-[#989795] font-bold mb-1">VIDEO PLAYER MODE</label>
+                <select id="s-vid-mode" onchange="syncSettings()" class="w-full bg-[#262522] border border-[#3f3d39] rounded p-1.5 text-white font-bold">
+                  <option value="canvas">🛸 Built-in Animated Canvas (Offline-Safe)</option>
+                  <option value="youtube">📺 YouTube Embed + Auto Fallback</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-[#989795] font-bold mb-1">CUSTOM YOUTUBE URL (OPTIONAL)</label>
+                <input id="s-custom-yt" oninput="syncSettings()" placeholder="https://youtu.be/YkzrVvXHN7w" class="w-full bg-[#262522] border border-[#3f3d39] rounded p-1.5 text-white">
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="triggerMeme('alien')" class="btn-green px-3 py-1.5 rounded text-xs">▶ Demo / Test Alien Gambit Video</button>
+              <button onclick="closeSettings(); playAlienGambitLine();" class="btn-dark px-3 py-1.5 rounded text-xs text-lime-300">♟️ Play Alien Gambit Line on Board</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-rook" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">🏰 THE ROOK! (Gotham)</label>
+              <button onclick="triggerMeme('rook')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-queen" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">👑 Oh No My Queen!</label>
+              <button onclick="triggerMeme('queen')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-ep" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">🥐 Google En Passant</label>
+              <button onclick="triggerMeme('ep')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-bong" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">👑💨 Bongcloud Attack</label>
+              <button onclick="triggerMeme('bong')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-fried" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">🔥 Fried Liver Attack</label>
+              <button onclick="triggerMeme('fried')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+            <div class="bg-[#181715] p-2.5 rounded-lg flex items-center justify-between">
+              <label class="flex items-center gap-2 font-bold"><input id="t-staff" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c]">⚡ Stafford Gambit</label>
+              <button onclick="triggerMeme('staff')" class="btn-dark px-2 py-1 rounded text-[10px]">Test</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: SECRET SETTINGS LAB -->
+        <div id="spane-secret" class="hidden space-y-3">
+          <div id="secret-locked-box" class="bg-[#181715] p-5 rounded-xl text-center space-y-2 border border-amber-500/40">
+            <div class="text-3xl">🔒</div>
+            <div class="font-black text-amber-400">SECRET SETTINGS LAB LOCKED</div>
+            <p class="text-[#989795]">Click <span class="text-white font-mono">ChessArena v3.0</span> 5 times in the sidebar, or click below to unlock immediately!</p>
+            <button onclick="unlockSecretLab()" class="btn-green px-4 py-2 rounded-lg text-xs">🔓 Quick Unlock Secret Lab</button>
+          </div>
+
+          <div id="secret-unlocked-box" class="hidden space-y-3">
+            <div class="font-black text-amber-400 uppercase">🔊 Live Meme Video & Soundboard Deck</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <button onclick="triggerMeme('alien')" class="btn-dark py-2 rounded text-[11px] text-lime-400">👽 Alien Gambit</button>
+              <button onclick="triggerMeme('rook')" class="btn-dark py-2 rounded text-[11px] text-amber-400">🏰 THE ROOK!!</button>
+              <button onclick="triggerMeme('queen')" class="btn-dark py-2 rounded text-[11px] text-pink-400">👑 My Queen!</button>
+              <button onclick="triggerMeme('ep')" class="btn-dark py-2 rounded text-[11px] text-purple-400">🥐 Holy Hell!</button>
+              <button onclick="triggerMeme('bong')" class="btn-dark py-2 rounded text-[11px] text-sky-400">💨 Bongcloud</button>
+              <button onclick="triggerMeme('fried')" class="btn-dark py-2 rounded text-[11px] text-orange-400">🔥 Fried Liver</button>
+              <button onclick="triggerMeme('brilliant')" class="btn-dark py-2 rounded text-[11px] text-teal-400">💎 Brilliant !!</button>
+              <button onclick="triggerMeme('blunder')" class="btn-dark py-2 rounded text-[11px] text-red-400">💀 Blunder ??</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[#34322e]">
+              <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">🌈 Disco Rainbow Board</span><input id="s-disco" type="checkbox" onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+              <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">🦕 Giant Pieces Mode</span><input id="s-giant" type="checkbox" onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+              <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">💥 Screen Shake FX</span><input id="s-shake" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+              <label class="flex items-center justify-between bg-[#181715] p-2.5 rounded-lg"><span class="font-bold">🏷️ Move Badges (!!/?)</span><input id="s-badges" type="checkbox" checked onchange="syncSettings()" class="accent-[#81b64c] w-4 h-4"></label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-4 py-2.5 bg-[#21201d] border-t border-[#383632] flex justify-end">
+        <button onclick="closeSettings()" class="btn-green px-5 py-1.5 rounded-lg text-xs">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIQUE USERNAME REGISTRATION MODAL -->
+  <div id="auth-modal" class="hidden fixed inset-0 bg-black/75 z-[110] flex items-center justify-center p-4">
+    <div class="bg-[#262522] border border-[#45433e] rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-black text-white">Create Unique Profile</h2>
+        <button onclick="closeAuthModal()" class="text-[#989795] hover:text-white font-bold">✕</button>
+      </div>
+      <div id="auth-err" class="hidden bg-red-500/20 border border-red-500 text-red-200 px-3 py-2 rounded-lg text-xs font-bold"></div>
+      <div class="flex gap-1.5 flex-wrap">
+        <button type="button" onclick="pickAv('♟️',this)" class="av-b bg-[#81b64c] p-1.5 rounded text-lg">♟️</button>
+        <button type="button" onclick="pickAv('👽',this)" class="av-b bg-[#181715] p-1.5 rounded text-lg">👽</button>
+        <button type="button" onclick="pickAv('🏰',this)" class="av-b bg-[#181715] p-1.5 rounded text-lg">🏰</button>
+        <button type="button" onclick="pickAv('🦆',this)" class="av-b bg-[#181715] p-1.5 rounded text-lg">🦆</button>
+        <button type="button" onclick="pickAv('👑',this)" class="av-b bg-[#181715] p-1.5 rounded text-lg">👑</button>
+        <button type="button" onclick="pickAv('🤖',this)" class="av-b bg-[#181715] p-1.5 rounded text-lg">🤖</button>
+      </div>
+      <input id="reg-un" maxlength="18" placeholder="Enter unique username..." class="w-full bg-[#181715] border border-[#3f3d39] rounded-lg px-3 py-2 text-sm font-bold text-white" />
+      <button onclick="registerUser()" class="btn-green w-full py-2.5 rounded-lg text-xs">Claim Unique Name</button>
+      <div class="text-[10px] text-[#989795]">Reserved names: Magnus, GothamChess, WittyAlien, Hikaru, EricRosen</div>
+    </div>
+  </div>
+
+<script>
+/* ============================================================================
+   1. DATA: 20 MODES, 25+ OPENINGS & PIECE ASSETS
+============================================================================ */
+const MODES = [
+  { id:'standard', name:'Standard Chess', icon:'♟️', cat:'classic', desc:'Classic FIDE chess rules. Checkmate the enemy King.' },
+  { id:'annihilation', name:'Annihilation (Capture All)', icon:'⚔️', cat:'classic', desc:'Capture EVERY enemy piece to win! Kings can be captured.' },
+  { id:'antichess', name:'Antichess / Giveaway', icon:'🎁', cat:'classic', desc:'Captures mandatory! Lose all pieces or get stalemated to win.' },
+  { id:'koth', name:'King of the Hill', icon:'⛰️', cat:'classic', desc:'Checkmate OR get your King to d4, e4, d5, or e5 to win.' },
+  { id:'threecheck', name:'Three-Check', icon:'⚡', cat:'classic', desc:'Checkmate OR deliver 3 checks to win.' },
+  { id:'atomic', name:'Atomic Chess', icon:'💥', cat:'crazy', desc:'Captures explode target + adjacent non-pawn pieces!' },
+  { id:'horde', name:'Horde Chess', icon:'🌊', cat:'tactical', desc:'White commands 36 Pawns vs Black’s royal army.' },
+  { id:'chess960', name:'Chess960', icon:'🎲', cat:'tactical', desc:'Randomized mirrored back rank starting position.' },
+  { id:'fog', name:'Fog of War', icon:'🌫️', cat:'tactical', desc:'Only see squares your pieces occupy or attack. Capture the King!' },
+  { id:'crazyhouse', name:'Crazyhouse', icon:'♻️', cat:'tactical', desc:'Captured pieces join your reserve pocket to drop on empty squares.' },
+  { id:'duck', name:'Duck Chess', icon:'🦆', cat:'crazy', desc:'Move a piece, then place the yellow Rubber Duck to block squares!' },
+  { id:'doublemove', name:'Double Move (Marseillais)', icon:'⏩', cat:'crazy', desc:'Make 2 consecutive moves per turn after White’s 1st move!' },
+  { id:'portal', name:'Portal Chess', icon:'🌀', cat:'crazy', desc:'Portals a4↔h5 (purple) & a5↔h4 (cyan) teleport pieces!' },
+  { id:'vampire', name:'Vampire Chess', icon:'🧛', cat:'crazy', desc:'Capturing transforms your piece into the victim’s type!' },
+  { id:'chaos', name:'Chaos Mutation', icon:'🧬', cat:'crazy', desc:'Non-king pieces mutate into a random piece after moving!' },
+  { id:'sniper', name:'Sniper Chess', icon:'🎯', cat:'tactical', desc:'Capture enemies from afar without moving off your square!' },
+  { id:'lava', name:'Lava Floor', icon:'🌋', cat:'crazy', desc:'Every 10 plies outer rings turn to molten lava!' },
+  { id:'zombie', name:'Zombie Horde', icon:'🧟', cat:'crazy', desc:'Every capture spawns a friendly pawn on your departing square!' },
+  { id:'amazons', name:'Royal Amazons', icon:'👑', cat:'tactical', desc:'Queens move like Queen+Knight; Kings can jump like Knights!' },
+  { id:'racing', name:'Racing Kings', icon:'🏁', cat:'classic', desc:'No checks allowed! First King to Rank 8 wins.' }
+];
+
+const OPENINGS = [
+  { name:'👽 Alien Gambit (Witty Alien!)', seq:['e4','c6','d4','d5','Nc3','dxe4','Nxe4','Nf6','Ng5'] },
+  { name:'🔥 Fried Liver Attack', seq:['e4','e5','Nf3','Nc6','Bc4','Nf6','Ng5','d5','exd5','Nxd5','Nxf7'] },
+  { name:'⚡ Stafford Gambit (Eric Rosen)', seq:['e4','e5','Nf3','Nf6','Nxe5','Nc6'] },
+  { name:'👑💨 Bongcloud Attack', seq:['e4','e5','Ke2'] },
+  { name:'🐄 The Cow Opening', seq:['e3','e5','d3','d5','Ne2'] },
+  { name:'😴 London System (Boring!)', seq:['d4','d5','Bf4'] },
+  { name:'Caro-Kann Defense', seq:['e4','c6'] },
+  { name:'Sicilian Defense', seq:['e4','c5'] },
+  { name:'Italian Game', seq:['e4','e5','Nf3','Nc6','Bc4'] },
+  { name:'Ruy Lopez', seq:['e4','e5','Nf3','Nc6','Bb5'] },
+  { name:'French Defense', seq:['e4','e6'] },
+  { name:'Queen’s Gambit', seq:['d4','d5','c4'] },
+  { name:'King’s Gambit', seq:['e4','e5','f4'] },
+  { name:'Scandinavian Defense', seq:['e4','d5'] },
+  { name:'Vienna Gambit', seq:['e4','e5','Nc3','Nf6','f4'] },
+  { name:'Vienna Game', seq:['e4','e5','Nc3'] },
+  { name:'Petrov’s Defense', seq:['e4','e5','Nf3','Nf6'] },
+  { name:'Englund Gambit', seq:['d4','e5'] },
+  { name:'King’s Indian Defense', seq:['d4','Nf6','c4','g6'] },
+  { name:'Pirc Defense', seq:['e4','d6','d4','Nf6'] },
+  { name:'Nimzo-Indian Defense', seq:['d4','Nf6','c4','e6','Nc3','Bb4'] },
+  { name:'Wayward Queen Attack', seq:['e4','e5','Qh5'] },
+  { name:'Four Knights Game', seq:['e4','e5','Nf3','Nc6','Nc3','Nf6'] },
+  { name:'Scotch Game', seq:['e4','e5','Nf3','Nc6','d4'] },
+  { name:'English Opening', seq:['c4'] }
+];
+
+const VALS = { P:1, N:3, B:3, R:5, Q:9, A:12, K:0, D:0 };
+const UNI = { wK:'♔',wQ:'♕',wR:'♖',wB:'♗',wN:'♘',wP:'♙',wA:'♛', bK:'♚',bQ:'♛',bR:'♜',bB:'♝',bN:'♞',bP:'♟',bA:'♛', D:'🦆' };
+
+function getPieceHTML(code) {
+  if (!code) return '';
+  if (settings.pieces === 'blindfold') return '';
+  if (settings.pieces === 'unicode') return `<div class="piece-el text-3xl sm:text-4xl leading-none">${UNI[code] || ''}</div>`;
+  if (settings.pieces === 'letters') {
+    const col = code === 'D' ? 'bg-yellow-400 text-black' : (code[0] === 'w' ? 'bg-white text-black' : 'bg-[#181715] text-white border border-gray-500');
+    return `<div class="piece-el"><span class="w-8 h-8 rounded-full flex items-center justify-center font-black text-sm shadow ${col}">${code === 'D' ? 'D' : code[1]}</span></div>`;
+  }
+  if (code === 'D') {
+    return `<div class="piece-el"><svg viewBox="0 0 45 45" class="piece-svg"><ellipse cx="23" cy="29" rx="13" ry="9" fill="#facc15" stroke="#854d0e" stroke-width="2"/><circle cx="29" cy="17" r="7" fill="#facc15" stroke="#854d0e" stroke-width="2"/><path d="M35 16 L42 18 L35 20 Z" fill="#f97316" stroke="#9a3412" stroke-width="1.3"/><circle cx="31" cy="15.5" r="1.5" fill="#1c1917"/></svg></div>`;
+  }
+  const c = code[0], t = code[1];
+  const f = c === 'w' ? '#fff' : '#262522', s = c === 'w' ? '#1e1d1b' : '#000', d = c === 'w' ? '#1e1d1b' : '#e5e5e5';
+  const map = {
+    P:`<path d="M22.5 9c-2.2 0-4 1.8-4 4 0 .9.3 1.7.8 2.4-2 1.1-3.3 3.2-3.3 5.6 0 2 .9 3.8 2.4 5-3 1.1-7.4 5.6-7.4 13.5h23c0-7.9-4.4-12.4-7.4-13.5 1.5-1.2 2.4-3 2.4-5 0-2.4-1.3-4.5-3.3-5.6.5-.7.8-1.5.8-2.4 0-2.2-1.8-4-4-4z" fill="${f}" stroke="${s}" stroke-width="2"/>`,
+    R:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5l-3 3H14l-3-3zM14 17h17v12.5H14zM12.5 32l1.5-2.5h17l1.5 2.5z"/><path d="M11 14h23" stroke="${d}" stroke-width="1.5"/></g>`,
+    N:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/><path d="M24 18c.4 2.9-5.5 7.4-8 9-3 2-2.8 4.3-5 4-1-.9 1.4-3 0-3-1 0 .2 1.2-1 2-1 0-4 1-4-4 0-2 6-12 6-12s1.9-1.9 2-3.5c-.7-1-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.8-2 2.5-3c1 0 1 3 1 3"/><circle cx="14.5" cy="15.5" r="1.3" fill="${d}" stroke="none"/></g>`,
+    B:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><path d="M9 36c3.4-1 10.1.4 13.5-2 3.4 2.4 10.1 1 13.5 2 0 0 1.6.5 3 2-.7 1-1.6 1-3 .5-3.4-1-10.1.5-13.5-1-3.4 1.5-10.1 0-13.5 1-1.4.5-2.3.5-3-.5 1.4-1.9 3-2 3-2zM15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" fill="none" stroke="${d}" stroke-width="1.8"/></g>`,
+    Q:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><circle cx="6" cy="12" r="2.2"/><circle cx="14" cy="9" r="2.2"/><circle cx="22.5" cy="8" r="2.2"/><circle cx="31" cy="9" r="2.2"/><circle cx="39" cy="12" r="2.2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="${d}" stroke-width="1.5"/></g>`,
+    A:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><circle cx="8" cy="11" r="2.3" fill="#facc15"/><circle cx="22.5" cy="7" r="2.6" fill="#facc15"/><circle cx="37" cy="11" r="2.3" fill="#facc15"/><path d="M10 27c8-1.5 17-1.5 25 0l3-13-8 10-7.5-14-7.5 14-8-10 3 13zM10 27h25v4c0 2-2 3-2 5H12c0-2-2-3-2-5v-4zM12 36h21v3H12z"/></g>`,
+    K:`<g fill="${f}" stroke="${s}" stroke-width="2" stroke-linejoin="round"><path d="M22.5 11.6V6M20 8h5" fill="none"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="${d}" stroke-width="1.5"/></g>`
+  };
+  return `<div class="piece-el"><svg viewBox="0 0 45 45" class="piece-svg">${map[t] || ''}</svg></div>`;
+}
+
+/* ============================================================================
+   2. SETTINGS & STATE
+============================================================================ */
+let settings = {
+  theme:'green', pieces:'svg', coords:'inside', vol:0.8,
+  pm:true, mpm:true, legal:true, last:true, evalBar:true, autoq:false, sound:true, autoflip:false,
+  alienVid:true, vidMode:'canvas', customYt:'',
+  tRook:true, tQueen:true, tEp:true, tBong:true, tFried:true, tStaff:true,
+  secretUnlocked:false, disco:false, giant:false, shake:true, badges:true
+};
+
+let board = new Array(64).fill(null);
+let turn = 'w', activeMode = 'standard', playVs = 'local', botLvl = 2;
+let castling = { wK:true, wQ:true, bK:true, bQ:true };
+let epTarget = null, checksGiven = { w:0, b:0 };
+let reserves = { w:{P:0,N:0,B:0,R:0,Q:0}, b:{P:0,N:0,B:0,R:0,Q:0} };
+let selPocket = null, duckSq = null, awaitDuck = false;
+let subMoves = 1, plyCount = 0, lavaRing = 0, fogShown = false;
+let gameOver = false, lastMove = null, selSq = null, legalForSel = [];
+let moveHistory = [], undoStack = [], capBy = { w:[], b:[] }, badges = {};
+let flipped = false, pmQueue = [], hintArrow = null;
+let tc = { wm:10, bm:10, sec:0, inc:0, unlim:false };
+let clocks = { w:600, b:600 }, clockInt = null;
+
+/* ============================================================================
+   3. WEB AUDIO + MEME VIDEO POPUP (YOUTUBE + OFFLINE CANVAS)
+============================================================================ */
+let actx = null;
+function playSfx(type) {
+  if (!settings.sound || settings.vol <= 0) return;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+    o.connect(g); g.connect(actx.destination);
+    const v = 0.25 * settings.vol;
+    if (type === 'move') { o.type='triangle'; o.frequency.setValueAtTime(240,t); o.frequency.exponentialRampToValueAtTime(110,t+0.07); g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.07); o.start(t); o.stop(t+0.08); }
+    else if (type === 'cap') { o.type='sawtooth'; o.frequency.setValueAtTime(180,t); o.frequency.exponentialRampToValueAtTime(55,t+0.13); g.gain.setValueAtTime(v*1.2,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.13); o.start(t); o.stop(t+0.14); }
+    else if (type === 'check') { o.type='sine'; o.frequency.setValueAtTime(660,t); o.frequency.setValueAtTime(880,t+0.08); g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.2); o.start(t); o.stop(t+0.21); }
+    else if (type === 'alien') { o.type='sine'; o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(1350,t+0.25); o.frequency.exponentialRampToValueAtTime(420,t+0.5); o.frequency.exponentialRampToValueAtTime(1500,t+0.75); g.gain.setValueAtTime(v*1.3,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.78); o.start(t); o.stop(t+0.8); }
+    else if (type === 'boom') { o.type='sawtooth'; o.frequency.setValueAtTime(130,t); o.frequency.exponentialRampToValueAtTime(28,t+0.6); g.gain.setValueAtTime(v*1.5,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.62); o.start(t); o.stop(t+0.65); }
+    else if (type === 'pm') { o.type='sine'; o.frequency.setValueAtTime(440,t); g.gain.setValueAtTime(v*0.5,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.04); o.start(t); o.stop(t+0.05); }
+    else { o.type='square'; o.frequency.setValueAtTime(520,t); o.frequency.exponentialRampToValueAtTime(240,t+0.15); g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.16); o.start(t); o.stop(t+0.17); }
+  } catch(e){}
+}
+
+function speakLine(txt, pitch=1.0, rate=1.1) {
+  if (!settings.sound || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(txt);
+    u.volume = settings.vol; u.pitch = pitch; u.rate = rate;
+    window.speechSynthesis.speak(u);
+  } catch(e){}
+}
+
+const MEME_DATA = {
+  alien: { icon:'👽', title:'ALIEN GAMBIT!!', sub:'Witty Alien: "Beware the UFO! 6.Nxf7!!"', yt:'YkzrVvXHN7w', voice:'Alien Gambit! Beware the UFO!', pitch:1.5, sfx:'alien', col:'#a3e635' },
+  rook:  { icon:'🏰', title:'THE ROOOOOOOK!!', sub:'GothamChess: "AND HE SACRIFICES THE ROOK!!"', yt:'ye1p_x60Hlg', voice:'And he sacrifices... THE ROOOOOOOK!!', pitch:1.25, sfx:'boom', col:'#facc15' },
+  queen: { icon:'👑', title:'OH NO, MY QUEEN!', sub:'Eric Rosen: "Oh no... my Queen!"', yt:'QgFrJp7WI0Q', voice:'Oh no, my Queen... anyway.', pitch:0.8, sfx:'cap', col:'#f472b6' },
+  ep:    { icon:'🥐', title:'GOOGLE EN PASSANT!', sub:'Holy Hell! Forced Capture!', yt:'', voice:'Google En Passant! Holy Hell!', pitch:1.2, sfx:'check', col:'#c084fc' },
+  bong:  { icon:'👑💨', title:'BONGCLOUD ATTACK!', sub:'Grandmaster Approved King Safety!', yt:'', voice:'Bongcloud Activated! Grandmaster approved!', pitch:1.15, sfx:'check', col:'#38bdf8' },
+  fried: { icon:'🔥', title:'FRIED LIVER ATTACK!', sub:'Sizzling Knight Sacrifice on f7!', yt:'', voice:'Fried Liver Attack! Sizzling sacrifice!', pitch:1.2, sfx:'boom', col:'#fb923c' },
+  staff: { icon:'⚡', title:'STAFFORD GAMBIT!', sub:'Watch out for Eric Rosen’s traps!', yt:'', voice:'Stafford Gambit! Watch out for traps!', pitch:1.0, sfx:'check', col:'#f472b6' },
+  brilliant: { icon:'💎', title:'BRILLIANT MOVE!!', sub:'Grandmaster level tactics!', yt:'', voice:'Brilliant move!', pitch:1.3, sfx:'check', col:'#1baca6' },
+  blunder:   { icon:'💀', title:'BLUNDER ??', sub:'Oops! That piece was hanging!', yt:'', voice:'Oh no, a blunder!', pitch:0.75, sfx:'boom', col:'#ef4444' }
+};
+
+let activeMemeKey = 'alien', memeRaf = null;
+function triggerMeme(key, fromPeer=false) {
+  const m = MEME_DATA[key];
+  if (!m) return;
+  activeMemeKey = key;
+  playSfx(m.sfx);
+  speakLine(m.voice, m.pitch);
+
+  if (settings.shake && (key === 'rook' || key === 'fried' || key === 'alien')) {
+    document.body.classList.remove('shake-now');
+    void document.body.offsetWidth;
+    document.body.classList.add('shake-now');
+  }
+
+  if (playVs === 'online' && !fromPeer) sendP2P({ type:'meme', key });
+
+  if (key === 'alien' && !settings.alienVid) return;
+
+  const modal = document.getElementById('meme-modal');
+  modal.style.borderColor = m.col;
+  document.getElementById('mm-icon').textContent = m.icon;
+  document.getElementById('mm-title').textContent = m.title;
+  document.getElementById('mm-title').style.color = m.col;
+  document.getElementById('mm-sub').textContent = m.sub;
+  modal.classList.remove('hidden');
+
+  const useYt = settings.vidMode === 'youtube' && (m.yt || (key === 'alien' && settings.customYt));
+  showPopupPlayer(useYt ? 'youtube' : 'canvas', key);
+}
+
+function extractYtId(url) {
+  const match = (url || '').match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{11})/);
+  return match ? match[1] : '';
+}
+
+function showPopupPlayer(mode, key) {
+  const m = MEME_DATA[key];
+  const ytWrap = document.getElementById('mm-yt-wrap');
+  const cvWrap = document.getElementById('mm-cv-wrap');
+  const ytEl = document.getElementById('mm-yt');
+  cancelAnimationFrame(memeRaf);
+
+  if (mode === 'youtube') {
+    const customId = key === 'alien' ? extractYtId(settings.customYt) : '';
+    const vidId = customId || m.yt;
+    if (vidId) {
+      ytEl.src = `https://www.youtube.com/embed/${vidId}?autoplay=1&rel=0`;
+      ytWrap.classList.remove('hidden');
+      cvWrap.classList.add('hidden');
+      return;
+    }
+  }
+  ytEl.src = '';
+  ytWrap.classList.add('hidden');
+  cvWrap.classList.remove('hidden');
+  runMemeCanvas(key);
+}
+
+function togglePopupPlayerMode() {
+  const isYtVisible = !document.getElementById('mm-yt-wrap').classList.contains('hidden');
+  showPopupPlayer(isYtVisible ? 'canvas' : 'youtube', activeMemeKey);
+}
+
+function closeMemePopup() {
+  cancelAnimationFrame(memeRaf);
+  document.getElementById('mm-yt').src = '';
+  document.getElementById('meme-modal').classList.add('hidden');
+}
+
+function runMemeCanvas(key) {
+  const c = document.getElementById('mm-canvas');
+  const ctx = c.getContext('2d');
+  const m = MEME_DATA[key];
+  let f = 0;
+  function loop() {
+    f++;
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = m.col;
+      ctx.fillRect((i * 73 + f * 3) % c.width, (i * 41 + f * 2) % c.height, 3, 3);
+    }
+    ctx.textAlign = 'center';
+    if (key === 'alien') {
+      const ux = c.width/2 + Math.sin(f*0.09)*60, uy = 52;
+      const g = ctx.createLinearGradient(ux, uy, ux, c.height);
+      g.addColorStop(0, 'rgba(163,230,53,0.6)'); g.addColorStop(1, 'rgba(34,197,94,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(ux-18,uy+8); ctx.lineTo(ux+18,uy+8); ctx.lineTo(ux+80,c.height); ctx.lineTo(ux-80,c.height); ctx.fill();
+      ctx.font = '42px sans-serif'; ctx.fillText('🛸', ux, uy+10);
+      ctx.fillText('👽', ux, 145 + Math.sin(f*0.18)*12);
+      ctx.fillStyle = '#a3e635'; ctx.font = '900 22px Inter, sans-serif'; ctx.fillText('ALIEN GAMBIT!!', c.width/2, 198);
+    } else {
+      const sx = f < 30 ? (Math.random()-0.5)*12 : 0;
+      ctx.font = '56px sans-serif'; ctx.fillText(m.icon, c.width/2 + sx, 108 + Math.sin(f*0.14)*8);
+      ctx.fillStyle = m.col; ctx.font = '900 22px Inter, sans-serif'; ctx.fillText(m.title, c.width/2 + sx, 175);
+    }
+    if (f < 220) memeRaf = requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+/* ============================================================================
+   4. BOARD RESIZE & ENGINE (ALL 20 MODES)
+============================================================================ */
+function resizeBoard() {
+  const w = document.getElementById('board-wrap');
+  const b = document.getElementById('board');
+  const ev = document.getElementById('eval-bar-wrap');
+  if (!w || !b) return;
+  const sz = Math.max(280, Math.min(540, Math.floor(window.innerWidth * 0.9), Math.floor(window.innerHeight * 0.65)));
+  w.style.width = b.style.width = sz + 'px';
+  w.style.height = b.style.height = sz + 'px';
+  if (ev) ev.style.height = sz + 'px';
+}
+window.addEventListener('resize', resizeBoard);
+
+const rcToIdx = (r, c) => r * 8 + c;
+const idxToRc = (i) => [Math.floor(i / 8), i % 8];
+const idxToAlg = (i) => 'abcdefgh'[i % 8] + (8 - Math.floor(i / 8));
+const isLava = (i) => activeMode === 'lava' && lavaRing > 0 && (Math.floor(i/8) < lavaRing || Math.floor(i/8) >= 8-lavaRing || i%8 < lavaRing || i%8 >= 8-lavaRing);
+const usesCheck = (m) => !['annihilation','antichess','fog','atomic','duck','doublemove','lava'].includes(m);
+
+function initBoard(mode) {
+  board = new Array(64).fill(null);
+  turn = 'w'; castling = { wK:true, wQ:true, bK:true, bQ:true };
+  epTarget = null; checksGiven = { w:0, b:0 };
+  reserves = { w:{P:0,N:0,B:0,R:0,Q:0}, b:{P:0,N:0,B:0,R:0,Q:0} };
+  selPocket = null; duckSq = null; awaitDuck = false;
+  subMoves = 1; plyCount = 0; lavaRing = 0; fogShown = false;
+  gameOver = false; lastMove = null; selSq = null; legalForSel = [];
+  moveHistory = []; undoStack = []; capBy = { w:[], b:[] }; badges = {};
+  pmQueue = []; hintArrow = null;
+  updatePmBtn();
+
+  let back = ['R','N','B','Q','K','B','N','R'];
+  if (mode === 'chess960') {
+    back = gen960(); castling = { wK:false, wQ:false, bK:false, bQ:false };
+  } else if (mode === 'amazons') {
+    back = ['R','N','B','A','K','B','N','R'];
+  }
+
+  if (mode === 'racing') {
+    const row = ['K','R','B','N','N','B','R','Q'];
+    for (let c=0;c<8;c++) { board[rcToIdx(7,c)]='w'+row[c]; board[rcToIdx(6,c)]='b'+row[c]; }
+    castling = { wK:false, wQ:false, bK:false, bQ:false };
+    return;
+  }
+
+  for (let c=0;c<8;c++) { board[rcToIdx(0,c)]='b'+back[c]; board[rcToIdx(1,c)]='bP'; }
+  if (mode === 'horde') {
+    for (let r=4;r<=7;r++) for (let c=0;c<8;c++) board[rcToIdx(r,c)]='wP';
+    [1,2,5,6].forEach(c => board[rcToIdx(3,c)]='wP');
+    castling.wK = castling.wQ = false;
+  } else {
+    for (let c=0;c<8;c++) { board[rcToIdx(7,c)]='w'+back[c]; board[rcToIdx(6,c)]='wP'; }
+  }
+  if (mode === 'duck') { duckSq = 27; board[27] = 'D'; }
+}
+
+function gen960() {
+  const a = new Array(8).fill(null);
+  a[[0,2,4,6][Math.floor(Math.random()*4)]] = 'B';
+  a[[1,3,5,7][Math.floor(Math.random()*4)]] = 'B';
+  const emp = () => a.map((v,i)=>v===null?i:-1).filter(i=>i>=0);
+  const put = (p) => { const e = emp(); a[e[Math.floor(Math.random()*e.length)]] = p; };
+  put('Q'); put('N'); put('N');
+  const e = emp(); a[e[0]]='R'; a[e[1]]='K'; a[e[2]]='R';
+  return a;
+}
+
+function genPseudo(b, idx, col, mode=activeMode) {
+  const pc = b[idx];
+  if (!pc || pc==='D' || pc[0]!==col || isLava(idx)) return [];
+  const t = pc[1], [r,c] = idxToRc(idx), opp = col==='w'?'b':'w', out = [];
+  const add = (to, ex={}) => { if (!isLava(to) && b[to]!=='D') out.push({ from:idx, to, ...ex }); };
+
+  if (t === 'P') {
+    const d = col==='w'?-1:1, sr = col==='w'?6:1, pr = col==='w'?0:7, nr = r+d;
+    if (nr>=0 && nr<8) {
+      const f1 = rcToIdx(nr,c);
+      if (!b[f1] && !isLava(f1)) {
+        if (nr===pr) ['Q','R','B','N'].forEach(p=>add(f1,{promo:p}));
+        else {
+          add(f1);
+          const nr2 = r+d*2;
+          if (r===sr && nr2>=0 && nr2<8 && !b[rcToIdx(nr2,c)] && !isLava(rcToIdx(nr2,c))) add(rcToIdx(nr2,c),{dbl:true});
+        }
+      }
+      for (const dc of [-1,1]) {
+        const nc = c+dc;
+        if (nc>=0 && nc<8) {
+          const ci = rcToIdx(nr,nc), tg = b[ci];
+          if (tg && tg!=='D' && tg[0]===opp) {
+            if (nr===pr) ['Q','R','B','N'].forEach(p=>add(ci,{promo:p,cap:true}));
+            else add(ci,{cap:true});
+          } else if (epTarget === ci) add(ci,{ep:true,cap:true});
+        }
+      }
+    }
+  }
+  const jump = (offs) => {
+    for (const [dr,dc] of offs) {
+      const nr=r+dr, nc=c+dc;
+      if (nr>=0 && nr<8 && nc>=0 && nc<8) {
+        const to=rcToIdx(nr,nc), tg=b[to];
+        if (!tg) add(to); else if (tg!=='D' && tg[0]===opp) add(to,{cap:true});
+      }
+    }
+  };
+  const slide = (dirs) => {
+    for (const [dr,dc] of dirs) {
+      let nr=r+dr, nc=c+dc;
+      while (nr>=0 && nr<8 && nc>=0 && nc<8) {
+        const to=rcToIdx(nr,nc), tg=b[to];
+        if (!tg && !isLava(to)) add(to);
+        else { if (tg && tg!=='D' && tg[0]===opp && !isLava(to)) add(to,{cap:true}); break; }
+        nr+=dr; nc+=dc;
+      }
+    }
+  };
+  if (t==='N' || t==='A' || (t==='K' && mode==='amazons')) jump([[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]);
+  if (t==='B' || t==='Q' || t==='A') slide([[-1,-1],[-1,1],[1,-1],[1,1]]);
+  if (t==='R' || t==='Q' || t==='A') slide([[-1,0],[1,0],[0,-1],[0,1]]);
+  if (t==='K') {
+    jump([[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]);
+    if (!['antichess','racing','chess960'].includes(mode)) {
+      const hr = col==='w'?7:0;
+      if (r===hr && c===4) {
+        if (castling[col+'K'] && !b[rcToIdx(hr,5)] && !b[rcToIdx(hr,6)] && b[rcToIdx(hr,7)]===col+'R') add(rcToIdx(hr,6),{castle:'K'});
+        if (castling[col+'Q'] && !b[rcToIdx(hr,3)] && !b[rcToIdx(hr,2)] && !b[rcToIdx(hr,1)] && b[rcToIdx(hr,0)]===col+'R') add(rcToIdx(hr,2),{castle:'Q'});
+      }
+    }
+  }
+  return out;
+}
+
+function isAttacked(b, sq, byCol, mode=activeMode) {
+  for (let i=0;i<64;i++) {
+    if (b[i] && b[i]!=='D' && b[i][0]===byCol) {
+      if (genPseudo(b, i, byCol, mode).some(m => m.to === sq)) return true;
+    }
+  }
+  return false;
+}
+function inCheck(b, col, mode=activeMode) {
+  const k = b.indexOf(col+'K');
+  return k >= 0 && isAttacked(b, k, col==='w'?'b':'w', mode);
+}
+
+function simMove(b, m, mode=activeMode) {
+  const n = b.slice(), pc = m.drop ? (turn+m.drop) : n[m.from];
+  if (!pc) return n;
+  const col = pc[0];
+  if (m.drop) { n[m.to] = col+m.drop; return n; }
+  if (mode==='sniper' && m.cap && !m.ep) { n[m.to]=null; return n; }
+  n[m.from] = null;
+  if (m.ep) n[m.to + (col==='w'?8:-8)] = null;
+  if (m.castle) {
+    const hr = col==='w'?7:0;
+    if (m.castle==='K') { n[rcToIdx(hr,5)]=col+'R'; n[rcToIdx(hr,7)]=null; }
+    else { n[rcToIdx(hr,3)]=col+'R'; n[rcToIdx(hr,0)]=null; }
+  }
+  let pl = m.promo ? col+m.promo : pc;
+  if (mode==='vampire' && m.cap && b[m.to] && b[m.to][1]!=='K') pl = col+b[m.to][1];
+  n[m.to] = pl;
+  if (mode==='portal') {
+    const p = {24:39,39:24,32:31,31:32};
+    if (p[m.to]!==undefined && !n[p[m.to]]) { n[p[m.to]]=n[m.to]; n[m.to]=null; }
+  }
+  if (mode==='atomic' && m.cap) {
+    const [tr,tc] = idxToRc(m.to);
+    for (let dr=-1;dr<=1;dr++) for (let dc=-1;dc<=1;dc++) {
+      const nr=tr+dr, nc=tc+dc;
+      if (nr>=0&&nr<8&&nc>=0&&nc<8) {
+        const s=rcToIdx(nr,nc);
+        if (s===m.to || (n[s] && n[s]!=='D' && n[s][1]!=='P')) n[s]=null;
+      }
+    }
+  }
+  return n;
+}
+
+function getAllLegal(col, mode=activeMode) {
+  let all = [];
+  for (let i=0;i<64;i++) if (board[i] && board[i]!=='D' && board[i][0]===col) all.push(...genPseudo(board,i,col,mode));
+  if (mode==='crazyhouse') {
+    ['P','N','B','R','Q'].forEach(pt => {
+      if (reserves[col][pt] > 0) {
+        for (let s=0;s<64;s++) if (!board[s] && !isLava(s) && !(pt==='P' && (s<8||s>=56))) all.push({from:-1,to:s,drop:pt});
+      }
+    });
+  }
+  if (mode==='antichess') { const c=all.filter(m=>m.cap); return c.length?c:all; }
+  if (mode==='racing') return all.filter(m => { const n=simMove(board,m,mode); return !inCheck(n,'w',mode) && !inCheck(n,'b',mode); });
+  if (!usesCheck(mode)) return all;
+  return all.filter(m => {
+    if (m.castle) {
+      const opp=col==='w'?'b':'w', hr=col==='w'?7:0, cols=m.castle==='K'?[4,5,6]:[4,3,2];
+      if (cols.some(c => isAttacked(board, rcToIdx(hr,c), opp, mode))) return false;
+    }
+    return !inCheck(simMove(board,m,mode), col, mode);
+  });
+}
+
+/* ============================================================================
+   5. EXECUTE MOVE, OPENING DETECTOR & MEME TRIGGERS
+============================================================================ */
+function buildSAN(m, pc, cap) {
+  if (m.drop) return `${m.drop}@${idxToAlg(m.to)}`;
+  if (m.castle==='K') return 'O-O';
+  if (m.castle==='Q') return 'O-O-O';
+  const pt = pc[1]==='P'?'':pc[1], ff = pc[1]==='P'&&cap ? idxToAlg(m.from)[0] : '';
+  return `${pt}${ff}${cap?'x':''}${idxToAlg(m.to)}${m.promo?'='+m.promo:''}`;
+}
+
+function executeMove(m, fromPeer=false) {
+  if (gameOver) return false;
+  const col = turn, opp = col==='w'?'b':'w';
+
+  if (activeMode==='duck' && awaitDuck) {
+    if (m.placeDuck !== undefined) {
+      if (duckSq!==null && board[duckSq]==='D') board[duckSq]=null;
+      duckSq = m.placeDuck; board[duckSq] = 'D'; awaitDuck = false;
+      playSfx('pm');
+      if (playVs==='online' && !fromPeer) sendP2P({ type:'move', m });
+      finishTurn(col);
+      return true;
+    }
+    return false;
+  }
+
+  undoStack.push(JSON.stringify({ board, turn, castling, epTarget, checksGiven, reserves, duckSq, awaitDuck, subMoves, plyCount, lavaRing, lastMove, moveHistory, capBy }));
+  if (undoStack.length > 40) undoStack.shift();
+
+  const pc = m.drop ? (col+m.drop) : board[m.from];
+  if (!pc) return false;
+  const cap = m.ep ? (opp+'P') : (m.drop ? null : board[m.to]);
+  const san = buildSAN(m, pc, cap);
+  hintArrow = null;
+
+  if (m.drop) {
+    reserves[col][m.drop]--; board[m.to] = col+m.drop; selPocket = null;
+  } else if (activeMode==='sniper' && cap && !m.ep) {
+    board[m.to] = null; drawLaser(m.from, m.to); playSfx('cap');
+  } else {
+    board[m.from] = null;
+    if (m.ep) board[m.to + (col==='w'?8:-8)] = null;
+    if (m.castle) {
+      const hr=col==='w'?7:0;
+      if (m.castle==='K') { board[rcToIdx(hr,5)]=col+'R'; board[rcToIdx(hr,7)]=null; }
+      else { board[rcToIdx(hr,3)]=col+'R'; board[rcToIdx(hr,0)]=null; }
+    }
+    let fp = m.promo ? col+m.promo : pc;
+    if (activeMode==='vampire' && cap && cap[1]!=='K') { fp = col+cap[1]; spawnFx(m.to,'fx-vampire'); }
+    board[m.to] = fp;
+  }
+
+  if (cap) {
+    capBy[col].push(cap);
+    if (activeMode==='crazyhouse' && cap[1]!=='K') reserves[col][cap[1]==='A'?'Q':cap[1]]++;
+  }
+  if (pc==='wK') castling.wK=castling.wQ=false;
+  if (pc==='bK') castling.bK=castling.bQ=false;
+  if (m.from===63||m.to===63) castling.wK=false;
+  if (m.from===56||m.to===56) castling.wQ=false;
+  if (m.from===7||m.to===7) castling.bK=false;
+  if (m.from===0||m.to===0) castling.bQ=false;
+  epTarget = m.dbl ? ((m.from+m.to)/2) : null;
+
+  let dest = m.to;
+  if (activeMode==='portal' && !(activeMode==='sniper'&&cap)) {
+    const p = {24:39,39:24,32:31,31:32};
+    if (p[dest]!==undefined && !board[p[dest]]) {
+      board[p[dest]]=board[dest]; board[dest]=null;
+      spawnFx(dest,'fx-warp'); spawnFx(p[dest],'fx-warp'); dest = p[dest];
+    }
+  }
+  if (activeMode==='atomic' && cap) {
+    const [tr,tc]=idxToRc(m.to);
+    for (let dr=-1;dr<=1;dr++) for (let dc=-1;dc<=1;dc++) {
+      const nr=tr+dr, nc=tc+dc;
+      if (nr>=0&&nr<8&&nc>=0&&nc<8) { const s=rcToIdx(nr,nc); if (s===m.to||(board[s]&&board[s]!=='D'&&board[s][1]!=='P')) board[s]=null; }
+    }
+    spawnFx(m.to,'fx-explosion'); playSfx('boom');
+  }
+  if (activeMode==='chaos' && board[dest] && board[dest][1]!=='K') {
+    const pool=['P','N','B','R','Q']; board[dest]=col+pool[Math.floor(Math.random()*5)]; spawnFx(dest,'fx-chaos');
+  }
+  if (activeMode==='zombie' && cap && m.from>=0 && !board[m.from] && m.from>=8 && m.from<56) {
+    board[m.from]=col+'P'; spawnFx(m.from,'fx-zombie');
+  }
+
+  lastMove = { from:m.from, to:dest };
+  selSq = null; legalForSel = [];
+  plyCount++;
+
+  // Detect Famous References & Meme Triggers
+  let triggered = false;
+  const algTo = idxToAlg(dest);
+  if (pc[1]==='N' && (algTo==='f7'||algTo==='g5') && plyCount <= 14 && (moveHistory.some(x=>x.san==='c6') || algTo==='f7')) {
+    if (settings.alienVid) { triggerMeme('alien'); spawnFx(dest,'fx-alien'); badges[dest]={txt:'👽',cls:'b-alien'}; triggered=true; }
+  } else if (settings.tRook && pc[1]==='R' && !m.castle && isAttacked(board, dest, opp, activeMode)) {
+    triggerMeme('rook'); badges[dest]={txt:'!!',cls:'b-brilliant'}; triggered=true;
+  } else if (settings.tQueen && cap && cap[1]==='Q') {
+    triggerMeme('queen'); badges[dest]={txt:'??',cls:'b-blunder'}; triggered=true;
+  } else if (settings.tEp && m.ep) {
+    triggerMeme('ep'); badges[dest]={txt:'!!',cls:'b-brilliant'}; triggered=true;
+  } else if (settings.tBong && pc[1]==='K' && plyCount <= 4 && (algTo==='e2'||algTo==='e7')) {
+    triggerMeme('bong'); badges[dest]={txt:'!!',cls:'b-brilliant'}; triggered=true;
+  }
+
+  if (!triggered) playSfx(cap ? 'cap' : 'move');
+
+  let suf = '';
+  if (usesCheck(activeMode) && inCheck(board, opp, activeMode)) {
+    suf = '+'; checksGiven[col]++; if (!triggered) playSfx('check');
+  }
+  moveHistory.push({ col, san: san+suf });
+  renderMoves();
+  detectOpening();
+
+  if (playVs==='online' && !fromPeer) sendP2P({ type:'move', m, clocks });
+
+  if (activeMode==='duck') {
+    awaitDuck = true; renderBoard(); updateHud();
+    if (playVs==='bot' && turn==='b') setTimeout(botPlaceDuck, 380);
+    return true;
+  }
+  finishTurn(col);
+  return true;
+}
+
+function detectOpening() {
+  const seq = moveHistory.map(m => m.san.replace(/[+#]/g,''));
+  let found = seq.length ? 'Unorthodox / Custom' : 'Starting Position';
+  for (const op of OPENINGS) {
+    if (seq.length >= op.seq.length && op.seq.every((mv, i) => seq[i] === mv)) {
+      found = op.name;
+      if (op.name.includes('Fried Liver') && settings.tFried && seq.length === op.seq.length) triggerMeme('fried');
+      if (op.name.includes('Stafford') && settings.tStaff && seq.length === op.seq.length) triggerMeme('staff');
+      break;
+    }
+  }
+  document.getElementById('hud-opening').textContent = found;
+}
+
+function finishTurn(col) {
+  const opp = col==='w'?'b':'w';
+  if (!tc.unlim) clocks[col] += tc.inc;
+  if (checkEndgame(col)) { renderBoard(); return; }
+
+  if (activeMode==='doublemove') {
+    subMoves--;
+    if (subMoves > 0) {
+      renderBoard(); updateHud();
+      if (playVs==='bot' && turn==='b') schedBot();
+      return;
+    }
+  }
+
+  turn = opp;
+  if (activeMode==='lava' && plyCount > 0 && plyCount % 10 === 0 && lavaRing < 3) {
+    lavaRing++;
+    for (let i=0;i<64;i++) if (isLava(i) && board[i] && board[i]!=='D') {
+      if (board[i][1]==='K') { endGame(board[i][0]==='w'?'b':'w', 'King burned in Lava!'); renderBoard(); return; }
+      board[i] = null;
+    }
+    playSfx('boom'); toast('🌋 Outer ring turned to Molten Lava!');
+  }
+  subMoves = activeMode==='doublemove' ? 2 : 1;
+  if (activeMode==='fog' && playVs==='local') fogShown = false;
+  if (settings.autoflip && playVs==='local') flipped = (turn === 'b');
+
+  const nextLegal = getAllLegal(turn, activeMode);
+  if (nextLegal.length === 0) {
+    if (activeMode==='antichess') endGame(turn, 'Stalemated in Antichess!');
+    else if (usesCheck(activeMode) && inCheck(board, turn, activeMode)) endGame(col, 'By Checkmate!');
+    else endGame('draw', 'By Stalemate!');
+    renderBoard(); return;
+  }
+
+  renderBoard(); updateHud();
+
+  const myTurn = playVs==='local' || (playVs==='bot'&&turn==='w') || (playVs==='online'&&turn===myP2PColor);
+  if (myTurn && pmQueue.length > 0 && settings.pm) {
+    setTimeout(execNextPremove, 80); return;
+  }
+  if (playVs==='bot' && turn==='b' && !gameOver) schedBot();
+}
+
+function checkEndgame(col) {
+  const wp = board.filter(p=>p&&p!=='D'&&p[0]==='w').length;
+  const bp = board.filter(p=>p&&p!=='D'&&p[0]==='b').length;
+  if (!board.includes('wK') && !['horde','antichess'].includes(activeMode)) { endGame('b','White King captured!'); return true; }
+  if (!board.includes('bK') && activeMode!=='antichess') { endGame('w','Black King captured!'); return true; }
+  if (activeMode==='annihilation') {
+    if (bp===0) { endGame('w','Annihilated all Black pieces!'); return true; }
+    if (wp===0) { endGame('b','Annihilated all White pieces!'); return true; }
+  }
+  if (activeMode==='antichess') {
+    if (wp===0) { endGame('w','Lost all White pieces!'); return true; }
+    if (bp===0) { endGame('b','Lost all Black pieces!'); return true; }
+  }
+  if (activeMode==='horde' && wp===0) { endGame('b','Destroyed the White Horde!'); return true; }
+  if (activeMode==='koth') {
+    const h=[27,28,35,36];
+    if (h.includes(board.indexOf('wK'))) { endGame('w','White King reached the Hill!'); return true; }
+    if (h.includes(board.indexOf('bK'))) { endGame('b','Black King reached the Hill!'); return true; }
+  }
+  if (activeMode==='threecheck') {
+    if (checksGiven.w>=3) { endGame('w','Delivered 3 Checks!'); return true; }
+    if (checksGiven.b>=3) { endGame('b','Delivered 3 Checks!'); return true; }
+  }
+  if (activeMode==='racing') {
+    const wk=board.indexOf('wK'), bk=board.indexOf('bK');
+    if (wk>=0 && wk<8) { endGame('w','White King won the Race!'); return true; }
+    if (bk>=0 && bk<8) { endGame('b','Black King won the Race!'); return true; }
+  }
+  return false;
+}
+
+function endGame(win, reason) {
+  gameOver = true; clearInterval(clockInt);
+  document.getElementById('go-title').textContent = win==='draw' ? 'Draw!' : (win==='w' ? 'White Wins!' : 'Black Wins!');
+  document.getElementById('go-reason').textContent = reason;
+  document.getElementById('go-overlay').classList.remove('hidden');
+  if (win !== 'draw') {
+    const u = getActiveUser();
+    if (u) {
+      const won = (playVs==='bot' && win==='w') || (playVs==='online' && win===myP2PColor) || (playVs==='local' && win==='w');
+      u[won ? 'w' : 'l'] = (u[won ? 'w' : 'l'] || 0) + 1;
+      saveUser(u); updateUserUI();
+    }
+  }
+}
+
+/* ============================================================================
+   6. MULTI-PREMOVES, DRAG-AND-DROP & BOARD RENDER
+============================================================================ */
+let dragSt = null;
+const canPremove = () => settings.pm && !gameOver && ((playVs==='bot'&&turn==='b') || (playVs==='online'&&turn!==myP2PColor));
+
+function getVirtualBoard() {
+  const s = board.slice();
+  const myCol = playVs==='bot'?'w':myP2PColor;
+  for (const pm of pmQueue) {
+    if (pm.drop) s[pm.to] = myCol + pm.drop;
+    else if (s[pm.from]) { s[pm.to] = s[pm.from]; s[pm.from] = null; }
+  }
+  return s;
+}
+
+function queuePremove(from, to, promo=null, drop=null) {
+  if (!settings.mpm) pmQueue = [];
+  pmQueue.push({ from, to, promo, drop });
+  playSfx('pm'); selSq = null; legalForSel = [];
+  updatePmBtn(); renderBoard();
+}
+function clearPremoves(notify=false) {
+  if (!pmQueue.length) return;
+  pmQueue = []; selSq = null; legalForSel = [];
+  updatePmBtn(); renderBoard();
+  if (notify) toast('Premoves cleared');
+}
+function updatePmBtn() {
+  const b = document.getElementById('btn-clear-pm');
+  if (pmQueue.length) { b.classList.remove('hidden'); b.textContent = `✕ Clear Premoves (${pmQueue.length})`; }
+  else b.classList.add('hidden');
+}
+function execNextPremove() {
+  if (!pmQueue.length || gameOver) return;
+  const pm = pmQueue.shift(); updatePmBtn();
+  const match = getAllLegal(turn, activeMode).find(m => m.from===pm.from && m.to===pm.to && (m.drop||null)===(pm.drop||null) && (!m.promo || m.promo===(pm.promo||'Q')));
+  if (match) executeMove(match);
+  else { pmQueue = []; updatePmBtn(); renderBoard(); }
+}
+
+function renderBoard() {
+  const el = document.getElementById('board');
+  if (!el) return;
+  el.innerHTML = '';
+
+  const myCol = playVs==='online' ? myP2PColor : (playVs==='bot' ? 'w' : turn);
+  const fogVis = activeMode==='fog' ? getFogVis(myCol) : null;
+  const vBoard = pmQueue.length ? getVirtualBoard() : board;
+  const pmMap = {};
+  pmQueue.forEach((p,i) => { if (p.from>=0) pmMap[p.from]=i+1; pmMap[p.to]=i+1; });
+
+  const or = document.getElementById('out-ranks'), of = document.getElementById('out-files');
+  or.innerHTML = ''; of.innerHTML = '';
+  for (let i=0;i<8;i++) {
+    or.innerHTML += `<span>${flipped?i+1:8-i}</span>`;
+    of.innerHTML += `<span>${'abcdefgh'[flipped?7-i:i]}</span>`;
+  }
+
+  const wChk = usesCheck(activeMode) && inCheck(board,'w',activeMode);
+  const bChk = usesCheck(activeMode) && inCheck(board,'b',activeMode);
+
+  for (let vi=0;vi<64;vi++) {
+    const r = flipped ? 7-Math.floor(vi/8) : Math.floor(vi/8);
+    const c = flipped ? 7-(vi%8) : (vi%8);
+    const sq = rcToIdx(r,c);
+
+    const d = document.createElement('div');
+    d.className = 'sq ' + ((r+c)%2===0?'light':'dark');
+    d.dataset.sq = sq;
+
+    if (settings.last && lastMove && (lastMove.from===sq||lastMove.to===sq)) d.classList.add('last');
+    if (selSq===sq) d.classList.add('selected');
+    if (activeMode==='koth' && [27,28,35,36].includes(sq)) d.classList.add('koth-hill');
+    if (activeMode==='racing' && r===0) d.classList.add('finish-line');
+    if (activeMode==='portal' && (sq===24||sq===39)) d.classList.add('portal-purple');
+    if (activeMode==='portal' && (sq===32||sq===31)) d.classList.add('portal-cyan');
+    if (isLava(sq)) d.classList.add('lava-tile');
+    if ((wChk&&board[sq]==='wK')||(bChk&&board[sq]==='bK')) d.classList.add('in-check');
+
+    const fogged = fogVis && !fogVis.has(sq);
+    if (fogged) d.classList.add('fogged');
+
+    if (pmMap[sq]) d.innerHTML += `<div class="pm-ov"></div><div class="pm-badge">#${pmMap[sq]}</div>`;
+    if (vi%8===0) d.innerHTML += `<span class="coord-r">${8-r}</span>`;
+    if (Math.floor(vi/8)===7) d.innerHTML += `<span class="coord-f">${'abcdefgh'[c]}</span>`;
+
+    const disp = vBoard[sq];
+    if (disp && !fogged) d.insertAdjacentHTML('beforeend', getPieceHTML(disp));
+    if (settings.badges && badges[sq] && !fogged) d.innerHTML += `<div class="move-badge ${badges[sq].cls}">${badges[sq].txt}</div>`;
+    if (legalForSel.some(m=>m.to===sq) && !fogged) d.innerHTML += disp ? `<div class="legal-ring"></div>` : `<div class="legal-dot"></div>`;
+
+    d.addEventListener('pointerdown', e => onSqDown(e, sq));
+    d.addEventListener('contextmenu', e => { e.preventDefault(); clearPremoves(true); });
+    el.appendChild(d);
+  }
+
+  const fc = document.getElementById('fog-curtain');
+  if (activeMode==='fog' && playVs==='local' && !fogShown && !gameOver) {
+    document.getElementById('fog-title').textContent = (turn==='w'?'White':'Black') + "'s Turn";
+    fc.classList.remove('hidden');
+  } else fc.classList.add('hidden');
+
+  renderArrows(); updateEval(); updateCapAndPockets();
+}
+
+function getFogVis(col) {
+  const s = new Set();
+  for (let i=0;i<64;i++) if (board[i] && board[i]!=='D' && board[i][0]===col) {
+    s.add(i); genPseudo(board,i,col,'fog').forEach(m=>s.add(m.to));
+  }
+  return s;
+}
+function revealFog() { fogShown = true; renderBoard(); }
+
+function onSqDown(e, sq) {
+  if (e.button === 2) { clearPremoves(true); return; }
+  if (e.button !== 0 || gameOver) return;
+
+  if (activeMode==='duck' && awaitDuck) {
+    if (!board[sq] && !isLava(sq)) executeMove({ placeDuck:sq });
+    return;
+  }
+  if (activeMode==='crazyhouse' && selPocket) {
+    if (canPremove()) { queuePremove(-1, sq, null, selPocket); selPocket=null; return; }
+    const dm = getAllLegal(turn, activeMode).find(m=>m.drop===selPocket && m.to===sq);
+    if (dm) { executeMove(dm); return; }
+  }
+
+  const pmPhase = canPremove();
+  const ctrlCol = pmPhase ? (playVs==='bot'?'w':myP2PColor) : (playVs==='online'&&turn!==myP2PColor ? null : turn);
+  if (!ctrlCol) return;
+
+  if (selSq !== null && sq !== selSq) {
+    if (pmPhase) {
+      const vb = getVirtualBoard(), sp = vb[selSq];
+      if (sp && sp[0]===ctrlCol) {
+        const isP = sp[1]==='P' && Math.floor(sq/8)===(ctrlCol==='w'?0:7);
+        queuePremove(selSq, sq, isP?'Q':null); return;
+      }
+    } else {
+      const matches = legalForSel.filter(m=>m.to===sq);
+      if (matches.length) { handleMoveChoice(matches); return; }
+    }
+  }
+
+  const ab = pmPhase ? getVirtualBoard() : board;
+  const pc = ab[sq];
+  if (pc && pc!=='D' && pc[0]===ctrlCol) {
+    selSq = sq;
+    legalForSel = pmPhase ? [] : getAllLegal(turn, activeMode).filter(m=>m.from===sq);
+    renderBoard();
+    const g = document.getElementById('drag-ghost');
+    g.innerHTML = getPieceHTML(pc);
+    g.style.left = e.clientX+'px'; g.style.top = e.clientY+'px'; g.style.display = 'block';
+    dragSt = { from:sq, pc, pm:pmPhase, col:ctrlCol };
+  } else {
+    selSq = null; legalForSel = []; renderBoard();
+  }
+}
+
+window.addEventListener('pointermove', e => {
+  if (!dragSt) return;
+  const g = document.getElementById('drag-ghost');
+  g.style.left = e.clientX+'px'; g.style.top = e.clientY+'px';
+});
+window.addEventListener('pointerup', e => {
+  if (!dragSt) return;
+  document.getElementById('drag-ghost').style.display = 'none';
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const sqEl = el ? el.closest('.sq') : null;
+  const to = sqEl ? parseInt(sqEl.dataset.sq, 10) : null;
+  if (to !== null && to !== dragSt.from) {
+    if (dragSt.pm) {
+      const isP = dragSt.pc[1]==='P' && Math.floor(to/8)===(dragSt.col==='w'?0:7);
+      queuePremove(dragSt.from, to, isP?'Q':null);
+    } else {
+      const matches = getAllLegal(turn, activeMode).filter(m=>m.from===dragSt.from && m.to===to);
+      if (matches.length) handleMoveChoice(matches);
+    }
+  }
+  dragSt = null;
+});
+window.addEventListener('keydown', e => { if (e.key === 'Escape') clearPremoves(true); });
+
+function handleMoveChoice(matches) {
+  if (matches.length === 1 || settings.autoq) {
+    executeMove(matches.find(m=>m.promo==='Q') || matches[0]); return;
+  }
+  const ov = document.getElementById('promo-overlay'), box = document.getElementById('promo-choices');
+  box.innerHTML = '';
+  ['Q','R','B','N'].forEach(pt => {
+    const mv = matches.find(m=>m.promo===pt);
+    if (!mv) return;
+    const b = document.createElement('button');
+    b.className = 'w-12 h-12 bg-[#302e2b] hover:bg-[#81b64c] rounded-lg flex items-center justify-center';
+    b.innerHTML = getPieceHTML(turn+pt);
+    b.onclick = () => { ov.classList.add('hidden'); executeMove(mv); };
+    box.appendChild(b);
+  });
+  ov.classList.remove('hidden');
+}
+
+/* ============================================================================
+   7. BOT AI, HINT ARROW, FX & UI UPDATES
+============================================================================ */
+function schedBot() {
+  setTimeout(() => {
+    if (gameOver || turn!=='b' || playVs!=='bot') return;
+    const leg = getAllLegal('b', activeMode);
+    if (!leg.length) return;
+    let pick = leg[Math.floor(Math.random()*leg.length)];
+    if (botLvl >= 2) {
+      let best = -9999;
+      for (const m of leg) {
+        let sc = Math.random()*0.4;
+        if (m.cap && board[m.to]) sc += (VALS[board[m.to][1]]||1) * (activeMode==='antichess'?-10:10);
+        if (activeMode==='racing' && board[m.from]==='bK') sc += (7 - Math.floor(m.to/8))*8;
+        if (activeMode==='koth' && [27,28,35,36].includes(m.to) && board[m.from]==='bK') sc += 50;
+        if (sc > best) { best = sc; pick = m; }
+      }
+    }
+    executeMove(pick);
+  }, 420);
+}
+function botPlaceDuck() {
+  const emp = [];
+  for (let i=0;i<64;i++) if (!board[i] && !isLava(i)) emp.push(i);
+  if (emp.length) executeMove({ placeDuck: emp[Math.floor(Math.random()*emp.length)] });
+}
+function showAiHint() {
+  if (gameOver) return;
+  const leg = getAllLegal(turn, activeMode);
+  if (!leg.length) return;
+  let best = leg[0], bs = -999;
+  for (const m of leg) {
+    let sc = Math.random();
+    if (m.cap && board[m.to]) sc += (VALS[board[m.to][1]]||1)*10;
+    if (sc > bs) { bs = sc; best = m; }
+  }
+  hintArrow = { from: best.from >= 0 ? best.from : best.to, to: best.to };
+  renderArrows();
+  toast(`💡 Hint: ${idxToAlg(hintArrow.from)} → ${idxToAlg(hintArrow.to)}`);
+}
+
+function sqCenter(sq) {
+  const r = flipped ? 7-Math.floor(sq/8) : Math.floor(sq/8);
+  const c = flipped ? 7-(sq%8) : (sq%8);
+  return { x: c*100+50, y: r*100+50 };
+}
+function renderArrows() {
+  const svg = document.getElementById('arrow-svg');
+  svg.innerHTML = '';
+  if (!hintArrow || hintArrow.from === hintArrow.to) return;
+  const p1 = sqCenter(hintArrow.from), p2 = sqCenter(hintArrow.to);
+  const dx=p2.x-p1.x, dy=p2.y-p1.y, len=Math.hypot(dx,dy);
+  if (len < 10) return;
+  const ux=dx/len, uy=dy/len, ex=p2.x-ux*24, ey=p2.y-uy*24, px=-uy*16, py=ux*16;
+  svg.innerHTML = `<line x1="${p1.x+ux*15}" y1="${p1.y+uy*15}" x2="${ex}" y2="${ey}" stroke="#38bdf8" stroke-width="14" stroke-linecap="round" opacity="0.85"/><polygon points="${p2.x},${p2.y} ${ex+px},${ey+py} ${ex-px},${ey-py}" fill="#38bdf8" opacity="0.85"/>`;
+}
+function drawLaser(f, t) {
+  const p1=sqCenter(f), p2=sqCenter(t), svg=document.getElementById('fx-svg');
+  const l = document.createElementNS('http://www.w3.org/2000/svg','line');
+  l.setAttribute('x1',p1.x); l.setAttribute('y1',p1.y); l.setAttribute('x2',p2.x); l.setAttribute('y2',p2.y);
+  l.setAttribute('class','laser-line'); svg.appendChild(l); setTimeout(()=>l.remove(), 460);
+}
+function spawnFx(sq, cls) {
+  setTimeout(() => {
+    const el = document.querySelector(`.sq[data-sq="${sq}"]`);
+    if (!el) return;
+    const fx = document.createElement('div'); fx.className = `fx-flash ${cls}`;
+    el.appendChild(fx); setTimeout(()=>fx.remove(), 600);
+  }, 15);
+}
+
+function updateEval() {
+  if (!settings.evalBar) return;
+  let sc = 0;
+  for (let i=0;i<64;i++) if (board[i] && board[i]!=='D') sc += (board[i][0]==='w'?1:-1)*(VALS[board[i][1]]||0);
+  if (activeMode==='antichess') sc = -sc;
+  const pct = 50 + (Math.max(-12, Math.min(12, sc)) / 12) * 45;
+  document.getElementById('eval-black').style.height = (100 - pct) + '%';
+  const tx = document.getElementById('eval-text');
+  tx.textContent = (sc > 0 ? '+' : '') + sc.toFixed(1);
+  tx.style.color = sc >= 0 ? '#1f1e1c' : '#fff';
+  tx.style.bottom = sc >= 0 ? '4px' : 'auto';
+  tx.style.top = sc < 0 ? '4px' : 'auto';
+}
+
+function updateCapAndPockets() {
+  const topC = flipped ? 'w' : 'b', botC = flipped ? 'b' : 'w';
+  document.getElementById('top-cap').textContent = capBy[topC].map(p=>UNI[p]||'').join('');
+  document.getElementById('bot-cap').textContent = capBy[botC].map(p=>UNI[p]||'').join('');
+  const tp = document.getElementById('top-pocket'), bp = document.getElementById('bot-pocket');
+  if (activeMode === 'crazyhouse') {
+    tp.classList.remove('hidden'); bp.classList.remove('hidden');
+    [ [tp, topC], [bp, botC] ].forEach(([box, col]) => {
+      box.innerHTML = '';
+      ['P','N','B','R','Q'].forEach(pt => {
+        if (reserves[col][pt] > 0) {
+          const b = document.createElement('button');
+          b.className = 'pocket-btn' + (selPocket===pt && turn===col ? ' selected' : '');
+          b.innerHTML = `${UNI[col+pt]}<span class="pocket-cnt">${reserves[col][pt]}</span>`;
+          b.onclick = () => { selPocket = (selPocket===pt ? null : pt); renderBoard(); };
+          box.appendChild(b);
+        }
+      });
+    });
+  } else { tp.classList.add('hidden'); bp.classList.add('hidden'); }
+}
+
+function renderMoves() {
+  const ml = document.getElementById('move-list');
+  if (!moveHistory.length) { ml.innerHTML = '<div class="text-center text-[#787672] py-6 font-sans">No moves yet</div>'; return; }
+  let html = '';
+  for (let i=0;i<moveHistory.length;i+=2) {
+    html += `<div class="grid grid-cols-12 px-2 py-0.5 rounded ${i%4===0?'bg-[#1e1d1b]':''}"><span class="col-span-2 text-[#787672]">${i/2+1}.</span><span class="col-span-5 text-white font-bold">${moveHistory[i].san}</span><span class="col-span-5 text-[#d4d3d0]">${moveHistory[i+1]?moveHistory[i+1].san:''}</span></div>`;
+  }
+  ml.innerHTML = html; ml.scrollTop = ml.scrollHeight;
+}
+
+function updateHud() {
+  const m = MODES.find(x=>x.id===activeMode);
+  document.getElementById('hud-mode-icon').textContent = m.icon;
+  document.getElementById('hud-mode-name').textContent = m.name;
+  let st = '';
+  if (activeMode==='threecheck') st = `Checks: W ${checksGiven.w}/3 | B ${checksGiven.b}/3`;
+  else if (activeMode==='duck' && awaitDuck) st = '🦆 Place Rubber Duck!';
+  else if (activeMode==='doublemove') st = `Moves left: ${subMoves}`;
+  else if (activeMode==='lava') st = `Lava Ring: ${lavaRing}/3`;
+  document.getElementById('hud-variant-status').textContent = st;
+  updateClocksUI();
+}
+
+function fmtClk(s) {
+  if (tc.unlim) return '∞';
+  const m = Math.floor(Math.max(0,s)/60), r = Math.floor(Math.max(0,s)%60);
+  return `${m}:${r<10?'0':''}${r}`;
+}
+function updateClocksUI() {
+  const topC = flipped ? 'w' : 'b', botC = flipped ? 'b' : 'w';
+  const tcEl = document.getElementById('top-clock'), bcEl = document.getElementById('bot-clock');
+  tcEl.textContent = fmtClk(clocks[topC]); bcEl.textContent = fmtClk(clocks[botC]);
+  tcEl.className = 'clock-box' + (!gameOver && turn===topC ? ` active-${topC}` : '') + (!tc.unlim && clocks[topC]<20 ? ' low' : '');
+  bcEl.className = 'clock-box' + (!gameOver && turn===botC ? ` active-${botC}` : '') + (!tc.unlim && clocks[botC]<20 ? ' low' : '');
+}
+function startClock() {
+  clearInterval(clockInt);
+  if (tc.unlim) return;
+  clockInt = setInterval(() => {
+    if (gameOver || !moveHistory.length) return;
+    clocks[turn]--;
+    updateClocksUI();
+    if (clocks[turn] <= 0) endGame(turn==='w'?'b':'w', 'On Time!');
+  }, 1000);
+}
+
+/* ============================================================================
+   8. CONTROLS, 1-CLICK ALIEN GAMBIT LINE & MODE PICKER
+============================================================================ */
+function startNewGame(syncPeer=false) {
+  document.getElementById('go-overlay').classList.add('hidden');
+  clocks = { w: tc.wm*60 + tc.sec, b: tc.bm*60 + tc.sec };
+  initBoard(activeMode);
+  renderBoard(); renderMoves(); updateHud(); startClock();
+  if (syncPeer && playVs==='online') sendP2P({ type:'newgame', mode:activeMode, tc });
+}
+function selectMode(id) {
+  activeMode = id;
+  document.getElementById('mode-select').value = id;
+  document.getElementById('mode-desc').textContent = MODES.find(m=>m.id===id).desc;
+  startNewGame(true);
+}
+function setPlayVs(v) {
+  playVs = v;
+  document.querySelectorAll('.vs-btn').forEach(b => b.className='vs-btn py-1.5 rounded text-xs font-semibold text-[#989795]');
+  document.getElementById('vs-'+v).className = 'vs-btn py-1.5 rounded text-xs font-bold bg-[#302e2b] text-white';
+  document.getElementById('bot-bar').classList.toggle('hidden', v!=='bot');
+  if (v==='online') switchRightTab('online');
+  document.getElementById('top-name').textContent = v==='bot' ? 'ChessArena Bot' : (v==='online' ? (peerOppName||'Online Opponent') : 'Black Player');
+  startNewGame(false);
+}
+function setBotLvl(l) {
+  botLvl = l;
+  document.querySelectorAll('.bl-btn').forEach(b=>b.className='bl-btn px-2.5 py-1 rounded text-xs font-bold bg-[#383632] text-[#a6a5a2]');
+  document.getElementById('bl-'+l).className='bl-btn px-2.5 py-1 rounded text-xs font-bold bg-[#81b64c] text-white';
+}
+function setPresetTC(min, inc, btn) {
+  tc = { wm:min, bm:min, sec:0, inc, unlim: min===0&&inc===0 };
+  document.querySelectorAll('.tc-btn').forEach(b=>b.className='tc-btn bg-[#181715] py-1.5 rounded text-xs font-bold text-[#d4d3d0]');
+  if (btn) btn.className='tc-btn bg-[#81b64c] py-1.5 rounded text-xs font-bold text-white';
+  startNewGame(true);
+}
+function applyCustomTC() {
+  const wm=+document.getElementById('tc-wm').value||0, bm=+document.getElementById('tc-bm').value||0;
+  const sec=+document.getElementById('tc-sec').value||0, inc=+document.getElementById('tc-inc').value||0;
+  tc = { wm, bm, sec, inc, unlim: wm===0&&bm===0&&sec===0 };
+  startNewGame(true); toast('Custom Time Applied!');
+}
+function flipBoard() { flipped = !flipped; renderBoard(); updateClocksUI(); }
+function undoMove() {
+  if (!undoStack.length || playVs==='online') return;
+  const st = JSON.parse(undoStack.pop());
+  Object.assign(window, {});
+  board=st.board; turn=st.turn; castling=st.castling; epTarget=st.epTarget;
+  checksGiven=st.checksGiven; reserves=st.reserves; duckSq=st.duckSq; awaitDuck=st.awaitDuck;
+  subMoves=st.subMoves; plyCount=st.plyCount; lavaRing=st.lavaRing; lastMove=st.lastMove;
+  moveHistory=st.moveHistory; capBy=st.capBy; gameOver=false;
+  document.getElementById('go-overlay').classList.add('hidden');
+  renderBoard(); renderMoves(); updateHud(); detectOpening();
+}
+function resignGame() { if (!gameOver) endGame(turn==='w'?'b':'w', 'By Resignation'); }
+
+function playAlienGambitLine() {
+  selectMode('standard');
+  const prev = settings.sound; settings.sound = false;
+  const seq = ['e4','c6','d4','d5','Nc3','dxe4','Nxe4','Nf6','Ng5','h6','Nxf7'];
+  for (const s of seq) {
+    const m = getAllLegal(turn,'standard').find(mv => buildSAN(mv, board[mv.from], mv.ep?true:!!board[mv.to]) === s);
+    if (m) executeMove(m); else break;
+  }
+  settings.sound = prev;
+  triggerMeme('alien');
+  spawnFx(13, 'fx-alien');
+  badges[13] = { txt:'👽', cls:'b-alien' };
+  renderBoard();
+}
+
+let modeCat = 'all';
+function setModeCat(cat, btn) {
+  modeCat = cat;
+  document.querySelectorAll('.mcat').forEach(b=>b.className='mcat bg-[#262522] text-[#b8b7b4] px-2.5 py-1 rounded text-xs font-bold');
+  btn.className='mcat bg-[#81b64c] text-white px-2.5 py-1 rounded text-xs font-bold';
+  renderModeCards();
+}
+function renderModeCards() {
+  const q = (document.getElementById('mode-search').value || '').toLowerCase();
+  const box = document.getElementById('modes-grid');
+  box.innerHTML = MODES.filter(m => (modeCat==='all'||m.cat===modeCat) && (m.name.toLowerCase().includes(q)||m.desc.toLowerCase().includes(q)))
+    .map(m => `<div onclick="selectMode('${m.id}');switchRightTab('play')" class="cursor-pointer bg-[#262522] hover:bg-[#302e2b] border ${activeMode===m.id?'border-[#81b64c]':'border-[#383632]'} p-2.5 rounded-lg flex items-center gap-2.5">
+      <span class="text-2xl">${m.icon}</span>
+      <div class="min-w-0 flex-1"><div class="text-xs font-bold text-white">${m.name}</div><div class="text-[10px] text-[#989795] truncate">${m.desc}</div></div>
+    </div>`).join('');
+}
+
+/* ============================================================================
+   9. CROSS-DEVICE PEERJS 1.5.5 MULTIPLAYER + WEBRTC VIDEO CALL
+============================================================================ */
+let peer = null, conn = null, myP2PColor = 'w', peerOppName = '', localStream = null, activeCall = null;
+const PEER_CFG = { config: { iceServers: [{ urls:'stun:stun.l.google.com:19302' }, { urls:'stun:stun1.l.google.com:19302' }] } };
+
+function hostRoom() {
+  if (typeof Peer === 'undefined') { toast('PeerJS still loading or offline!'); return; }
+  const code = 'ARENA-' + Math.random().toString(36).substring(2,6).toUpperCase();
+  setP2PStatus('Creating Room...');
+  try {
+    if (peer) peer.destroy();
+    peer = new Peer(code, PEER_CFG);
+    peer.on('open', id => {
+      myP2PColor = 'w'; playVs = 'online'; flipped = false;
+      document.getElementById('room-code-txt').textContent = id;
+      document.getElementById('room-info-box').classList.remove('hidden');
+      setP2PStatus('Waiting for opponent...');
+      toast('Room Ready: ' + id);
+    });
+    peer.on('connection', c => setupConn(c));
+    peer.on('call', call => answerVideoCall(call));
+    peer.on('error', err => { setP2PStatus('Error: ' + err.type); toast('P2P Error: ' + err.type); });
+  } catch(e) { toast('WebRTC unavailable'); }
+}
+
+function joinRoom(codeOverride) {
+  if (typeof Peer === 'undefined') { toast('PeerJS still loading or offline!'); return; }
+  const code = (codeOverride || document.getElementById('join-code').value).trim().toUpperCase();
+  if (!code) return;
+  setP2PStatus('Connecting...');
+  try {
+    if (peer) peer.destroy();
+    peer = new Peer(PEER_CFG);
+    peer.on('open', () => {
+      myP2PColor = 'b'; playVs = 'online'; flipped = true;
+      const c = peer.connect(code, { reliable:true });
+      setupConn(c);
+      document.getElementById('room-code-txt').textContent = code;
+      document.getElementById('room-info-box').classList.remove('hidden');
+    });
+    peer.on('call', call => answerVideoCall(call));
+    peer.on('error', err => { setP2PStatus('Failed: ' + err.type); });
+  } catch(e) { toast('WebRTC unavailable'); }
+}
+
+function setupConn(c) {
+  conn = c;
+  conn.on('open', () => {
+    setP2PStatus('Connected!');
+    toast('🌐 Connected to Opponent!');
+    const u = getActiveUser();
+    sendP2P({ type:'hello', name: u ? u.name : 'Player', mode:activeMode, tc });
+    renderBoard();
+  });
+  conn.on('data', d => {
+    if (d.type === 'hello') {
+      peerOppName = d.name;
+      document.getElementById('top-name').textContent = d.name;
+      if (myP2PColor === 'b' && d.mode) { activeMode = d.mode; tc = d.tc || tc; startNewGame(false); }
+    } else if (d.type === 'move') {
+      if (d.clocks) clocks = d.clocks;
+      executeMove(d.m, true);
+    } else if (d.type === 'newgame') {
+      activeMode = d.mode; tc = d.tc; startNewGame(false);
+    } else if (d.type === 'chat') {
+      appendChat(d.from, d.txt);
+    } else if (d.type === 'meme') {
+      triggerMeme(d.key, true);
+    }
+  });
+  conn.on('close', () => { setP2PStatus('Disconnected'); toast('Opponent disconnected'); });
+}
+
+function sendP2P(obj) { if (conn && conn.open) conn.send(obj); }
+function setP2PStatus(t) { document.getElementById('p2p-status').textContent = t; }
+function copyText(txt, msg) {
+  const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+  document.execCommand('copy'); ta.remove(); toast(msg);
+}
+function copyRoomCode() { copyText(document.getElementById('room-code-txt').textContent, 'Room Code Copied!'); }
+function copyInviteLink() {
+  const code = document.getElementById('room-code-txt').textContent;
+  const url = window.location.origin + window.location.pathname + '?room=' + encodeURIComponent(code);
+  copyText(url, 'Invite Link Copied! Send to another device.');
+}
+
+async function startVideoCall() {
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+    document.getElementById('local-video').srcObject = localStream;
+    document.getElementById('btn-mic').classList.remove('hidden');
+    document.getElementById('btn-cam').classList.remove('hidden');
+    if (peer && conn && conn.peer) {
+      activeCall = peer.call(conn.peer, localStream);
+      activeCall.on('stream', rs => { document.getElementById('remote-video').srcObject = rs; });
+    }
+    toast('📹 Video Cam Active!');
+  } catch(e) { toast('Camera/Mic permission denied'); }
+}
+async function answerVideoCall(call) {
+  try {
+    if (!localStream) localStream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+    document.getElementById('local-video').srcObject = localStream;
+    call.answer(localStream);
+    call.on('stream', rs => { document.getElementById('remote-video').srcObject = rs; });
+  } catch(e) {}
+}
+function toggleMuteMic() {
+  if (!localStream) return;
+  const t = localStream.getAudioTracks()[0];
+  if (t) { t.enabled = !t.enabled; toast(t.enabled ? 'Mic Unmuted' : 'Mic Muted'); }
+}
+function toggleHideCam() {
+  if (!localStream) return;
+  const t = localStream.getVideoTracks()[0];
+  if (t) { t.enabled = !t.enabled; toast(t.enabled ? 'Cam On' : 'Cam Off'); }
+}
+
+/* ============================================================================
+   10. UNIQUE USERNAME REGISTRATION, FRIENDS, CHAT & SETTINGS UI
+============================================================================ */
+const RESERVED = ['magnus','gothamchess','wittyalien','hikaru','ericrosen'];
+let pickedAv = '♟️';
+function getRegistry() { try { return JSON.parse(localStorage.getItem('ca_users_v3')||'{}'); } catch(e){return {};} }
+function getActiveUser() {
+  const un = localStorage.getItem('ca_cur_v3');
+  return un ? getRegistry()[un.toLowerCase()] : null;
+}
+function saveUser(u) {
+  const reg = getRegistry(); reg[u.name.toLowerCase()] = u;
+  localStorage.setItem('ca_users_v3', JSON.stringify(reg));
+  localStorage.setItem('ca_cur_v3', u.name);
+}
+function pickAv(av, btn) {
+  pickedAv = av;
+  document.querySelectorAll('.av-b').forEach(b=>b.className='av-b bg-[#181715] p-1.5 rounded text-lg');
+  btn.className='av-b bg-[#81b64c] p-1.5 rounded text-lg';
+}
+function openAuthModal() { document.getElementById('auth-err').classList.add('hidden'); document.getElementById('auth-modal').classList.remove('hidden'); }
+function closeAuthModal() { document.getElementById('auth-modal').classList.add('hidden'); }
+function registerUser() {
+  const raw = document.getElementById('reg-un').value.trim();
+  const err = document.getElementById('auth-err');
+  if (raw.length < 3) { err.textContent='Username must be at least 3 characters.'; err.classList.remove('hidden'); return; }
+  const low = raw.toLowerCase(), reg = getRegistry();
+  if (RESERVED.includes(low) || reg[low] || (peerOppName && peerOppName.toLowerCase()===low)) {
+    err.textContent = 'Username is already taken! Please choose a different name.';
+    err.classList.remove('hidden'); return;
+  }
+  saveUser({ name:raw, av:pickedAv, w:0, l:0 });
+  updateUserUI(); closeAuthModal(); toast('Welcome, ' + raw + '!');
+}
+function updateUserUI() {
+  const u = getActiveUser();
+  if (!u) return;
+  document.getElementById('side-av').textContent = document.getElementById('mob-av').textContent = document.getElementById('bot-av').textContent = u.av;
+  document.getElementById('side-un').textContent = document.getElementById('mob-un').textContent = document.getElementById('bot-name').textContent = u.name;
+  document.getElementById('side-st').textContent = 'Verified Player';
+  document.getElementById('stat-wl').textContent = `${u.w||0}W / ${u.l||0}L`;
+}
+
+let friends = [{ name:'WittyAlien', av:'👽', st:'Online' }, { name:'GothamChess', av:'🏰', st:'Online' }];
+function renderFriends() {
+  document.getElementById('friends-list').innerHTML = friends.map(f =>
+    `<div class="bg-[#262522] p-2.5 rounded-lg border border-[#383632] flex items-center justify-between">
+      <div class="flex items-center gap-2"><span class="text-xl">${f.av}</span><div><div class="text-xs font-bold text-white">${f.name}</div><div class="text-[10px] text-[#81b64c]">● ${f.st}</div></div></div>
+      <button onclick="hostRoom();switchRightTab('online');toast('Room created! Send link to ${f.name}')" class="btn-green px-2.5 py-1 rounded text-[11px]">Challenge</button>
+    </div>`).join('');
+}
+function addFriend(e) {
+  e.preventDefault();
+  const n = document.getElementById('friend-in').value.trim();
+  if (!n) return;
+  friends.unshift({ name:n, av:'♟️', st:'Online' });
+  document.getElementById('friend-in').value = '';
+  renderFriends(); toast('Added ' + n + '!');
+}
+
+function sendChat(e) {
+  e.preventDefault();
+  const inp = document.getElementById('chat-in'), txt = inp.value.trim();
+  if (!txt) return;
+  const u = getActiveUser(), nm = u ? u.name : 'You';
+  appendChat(nm, txt);
+  if (playVs==='online') sendP2P({ type:'chat', from:nm, txt });
+  inp.value = '';
+}
+function appendChat(from, txt) {
+  const box = document.getElementById('chat-box');
+  box.innerHTML += `<div><span class="font-bold text-[#81b64c]">${from}:</span> <span class="text-white">${txt.replace(/</g,'&lt;')}</span></div>`;
+  box.scrollTop = box.scrollHeight;
+}
+
+function switchRightTab(tab) {
+  ['play','modes','online','moves','friends'].forEach(t => {
+    document.getElementById('rpane-'+t).classList.toggle('hidden', t!==tab);
+    const rb = document.getElementById('rtab-'+t);
+    rb.className = t===tab ? 'rtab py-2.5 bg-[#262522] text-white border-b-2 border-[#81b64c]' : 'rtab py-2.5 text-[#989795] hover:text-white';
+  });
+}
+
+let verClicks = 0;
+function clickVersionSecret() {
+  verClicks++;
+  if (verClicks >= 5) { unlockSecretLab(); openSettings('secret'); }
+  else toast(`${5-verClicks} more clicks to unlock Secret Lab...`);
+}
+function openSecretLabDirect() { openSettings('secret'); }
+function unlockSecretLab() {
+  settings.secretUnlocked = true;
+  document.getElementById('secret-locked-box').classList.add('hidden');
+  document.getElementById('secret-unlocked-box').classList.remove('hidden');
+  toast('🔓 Secret Settings Lab Unlocked!');
+}
+function openSettings(tab='board') { document.getElementById('settings-modal').classList.remove('hidden'); switchSetTab(tab); }
+function closeSettings() { document.getElementById('settings-modal').classList.add('hidden'); }
+function switchSetTab(t) {
+  ['board','alien','secret'].forEach(x => {
+    document.getElementById('spane-'+x).classList.toggle('hidden', x!==t);
+    document.getElementById('stab-'+x).classList.toggle('bg-[#262522]', x===t);
+  });
+}
+function setTheme(thm) {
+  settings.theme = thm;
+  document.body.classList.remove('theme-blue','theme-wood','theme-newspaper','theme-purple','theme-neon');
+  if (thm !== 'green') document.body.classList.add('theme-' + thm);
+}
+function syncSettings() {
+  settings.pieces = document.getElementById('s-pieces').value;
+  settings.coords = document.getElementById('s-coords').value;
+  settings.vol = (+document.getElementById('s-vol').value) / 100;
+  document.getElementById('s-vol-lbl').textContent = Math.round(settings.vol*100) + '%';
+  settings.pm = document.getElementById('s-pm').checked;
+  settings.mpm = document.getElementById('s-mpm').checked;
+  settings.legal = document.getElementById('s-legal').checked;
+  settings.last = document.getElementById('s-last').checked;
+  settings.evalBar = document.getElementById('s-eval').checked;
+  settings.autoq = document.getElementById('s-autoq').checked;
+  settings.sound = document.getElementById('s-sound').checked;
+  settings.autoflip = document.getElementById('s-autoflip').checked;
+  settings.alienVid = document.getElementById('s-alien-vid').checked;
+  settings.vidMode = document.getElementById('s-vid-mode').value;
+  settings.customYt = document.getElementById('s-custom-yt').value;
+  settings.tRook = document.getElementById('t-rook').checked;
+  settings.tQueen = document.getElementById('t-queen').checked;
+  settings.tEp = document.getElementById('t-ep').checked;
+  settings.tBong = document.getElementById('t-bong').checked;
+  settings.tFried = document.getElementById('t-fried').checked;
+  settings.tStaff = document.getElementById('t-staff').checked;
+  settings.disco = document.getElementById('s-disco').checked;
+  settings.giant = document.getElementById('s-giant').checked;
+  settings.shake = document.getElementById('s-shake').checked;
+  settings.badges = document.getElementById('s-badges').checked;
+
+  document.body.classList.remove('coords-outside','coords-off');
+  if (settings.coords==='outside') document.body.classList.add('coords-outside');
+  if (settings.coords==='off') document.body.classList.add('coords-off');
+  document.body.classList.toggle('hide-legal', !settings.legal);
+  document.body.classList.toggle('disco-mode', settings.disco);
+  document.body.classList.toggle('giant-pieces', settings.giant);
+  document.getElementById('eval-bar-wrap').classList.toggle('hidden', !settings.evalBar);
+  if (!settings.pm) clearPremoves(false);
+  renderBoard();
+}
+
+function toast(msg) {
+  const b = document.getElementById('toast-box');
+  const d = document.createElement('div');
+  d.className = 'bg-[#262522] border border-[#81b64c] text-white text-xs font-bold px-3 py-2 rounded-lg shadow-xl';
+  d.textContent = msg; b.appendChild(d); setTimeout(()=>d.remove(), 2600);
+}
+
+/* ============================================================================
+   11. IMMEDIATE NON-BLOCKING INITIALIZATION
+============================================================================ */
+window.addEventListener('DOMContentLoaded', () => {
+  try {
+    const sel = document.getElementById('mode-select');
+    MODES.forEach(m => { const o = document.createElement('option'); o.value=m.id; o.textContent=`${m.icon} ${m.name}`; sel.appendChild(o); });
+    document.getElementById('mode-desc').textContent = MODES[0].desc;
+    renderModeCards();
+    renderFriends();
+    updateUserUI();
+    resizeBoard();
+    startNewGame(false);
+
+    // Auto-join ?room=CODE from invite link once PeerJS loads
+    const urlRoom = new URLSearchParams(window.location.search).get('room');
+    if (urlRoom) {
+      switchRightTab('online');
+      document.getElementById('join-code').value = urlRoom;
+      setTimeout(() => { if (typeof Peer !== 'undefined') joinRoom(urlRoom); }, 1000);
+    }
+  } catch (err) {
+    console.error('Init error:', err);
+  }
+});
+</script>
+</body>
+</html>
